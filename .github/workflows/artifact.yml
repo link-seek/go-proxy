@@ -22,6 +22,10 @@ jobs:
           SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
         run: |
           set -euo pipefail
+          if [ -z "${SWR_LOGIN_USER:-}" ] || [ -z "${SWR_LOGIN_PASS:-}" ]; then
+            echo "::warning::SWR_LOGIN_USER/SWR_LOGIN_PASS not configured for this repo; artifact not published"
+            exit 0
+          fi
           echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
           flux push artifact "oci://$DEST:latest" \
             --path=./deploy \
