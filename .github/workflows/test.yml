@@ -31,3 +31,6 @@ jobs:
           SZ=$(stat -c%s "$W")
           echo "wasm bytes: $SZ"
           [ "$SZ" -lt 900000 ] || { echo "::error::wasm exceeds 900KB gate"; exit 1; }
+      - name: acceptance matrix (wasm binary)
+        working-directory: ${{ github.workspace }}
+        run: node tools/verify.mjs
