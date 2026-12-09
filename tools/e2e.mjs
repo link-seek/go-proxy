@@ -42,6 +42,7 @@ await new Promise((r) => upstream.listen(UP_PORT, "127.0.0.1", r));
 const tmpl = fs.readFileSync(path.join(SHELL, "gw.capnp.tmpl"), "utf8");
 const cfg = tmpl
   .replace("${UPSTREAM_ADDR}", `127.0.0.1:${UP_PORT}`)
+  .replace("${UPSTREAM_PROTO}", "http")
   .replace("${UPSTREAM_BASE}", `http://127.0.0.1:${UP_PORT}/v1`)
   .replace("${REDACT_KEY}", "e2e-key")
   .replace("${SESSION_HEADER}", "x-opencode-session")
