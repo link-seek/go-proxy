@@ -85,7 +85,13 @@ function redactBody(bytes) {
     // keep the memory view fresh: the wasm heap may have grown
   }
   free(op, cap);
-  return parts.length === 1 ? parts[0] : concat(parts);
+  const out = parts.length === 1 ? parts[0] : concat(parts);
+  let markers = 0;
+  for (let i = 0; i + 1 < out.length; i++) {
+    if (out[i] === 0xc2 && out[i + 1] === 0xa7) markers++;
+  }
+  console.log(JSON.stringify({ msg: "redact", in: bytes.length, out: out.length, placeholders: markers / 2 }));
+  return out;
 }
 
 function concat(parts) {
@@ -163,6 +169,13 @@ export default {
       const max = Number(env.MAX_BODY_BYTES || 20971520);
       if (buf.length > max) return new Response("body too large", { status: 413 });
       body = redactBody(buf);
+    }
+
+    if (url.pathname === "/__echo" && env.DEBUG_ECHO === "1") {
+      return new Response(body || new Uint8Array(), {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      });
     }
 
     const target = upstreamUrl(env, url);
