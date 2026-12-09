@@ -1,0 +1,29 @@
+# workerd 配置模板：运行时由 entrypoint 用 envsubst 渲染，镜像内不含服务名/端口/上游/密钥。
+using Workerd = import "/workerd/workerd.capnp";
+
+const config :Workerd.Config = (
+  services = [
+    (name = "gw", worker = .gw),
+    (name = "upstream", external = (address = "${UPSTREAM_ADDR}", http = ())),
+  ],
+  sockets = [
+    (name = "http", address = "0.0.0.0:8080", http = (), service = "gw"),
+  ],
+);
+
+const gw :Workerd.Worker = (
+  modules = [
+    (name = "index.js", esModule = embed "index.js"),
+    (name = "engine.wasm", wasm = embed "engine.wasm"),
+    (name = "rules.txt", text = embed "rules.tsv"),
+  ],
+  compatibilityDate = "2026-12-01",
+  bindings = [
+    (name = "UPSTREAM_BASE", text = "${UPSTREAM_BASE}"),
+    (name = "REDACT_KEY", text = "${REDACT_KEY}"),
+    (name = "SESSION_HEADER", text = "${SESSION_HEADER}"),
+    (name = "GATEWAY_DEFAULT_SESSION", text = "${GATEWAY_DEFAULT_SESSION}"),
+    (name = "MAX_BODY_BYTES", text = "20971520"),
+  ],
+  globalOutbound = "upstream",
+);
