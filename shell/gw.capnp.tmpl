@@ -6,7 +6,7 @@ const config :Workerd.Config = (
     (name = "gw", worker = .gw),
     (name = "upstream", external = (
       address = "${UPSTREAM_ADDR}",
-      ${UPSTREAM_PROTO} = (tlsOptions = (trustBrowserCas = true)),
+      ${UPSTREAM_PROTO} = (${UPSTREAM_TLS}),
     )),
   ],
   sockets = [
