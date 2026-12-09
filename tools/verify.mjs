@@ -131,6 +131,13 @@ check("占位符跨 chunk 边界", () => {
   if (!eq(back, t)) throw new Error("chunked roundtrip failed");
 });
 
+check("引号包裹的赋值也脱敏", () => {
+  const t = 'password="abcd1234efgh5678ijkl"';
+  const m = redactAll(Buffer.from(t));
+  if (m.includes(Buffer.from("abcd1234efgh5678ijkl"))) throw new Error("value leaked");
+  if (!eq(restoreAll(m), t)) throw new Error("roundtrip mismatch");
+});
+
 check("4MB 大上下文（性能）", () => {
   const line = "lorem ipsum dolor sit amet consectetur adipiscing elit ";
   const parts = [];
