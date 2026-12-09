@@ -37,3 +37,14 @@ jobs:
         run: npm install -g workerd@1.20261207.1
       - name: e2e (HTTP + SSE through workerd)
         run: node tools/e2e.mjs
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: engine
+    steps:
+      - uses: actions/checkout@v4
+      - name: build image
+        run: docker build -t go-proxy:e2e .
+      - name: e2e (container, host network)
+        run: node tools/e2e-container.mjs
