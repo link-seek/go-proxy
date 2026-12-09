@@ -147,6 +147,15 @@ export default {
 
     const headers = new Headers(request.headers);
     for (const h of DROP) headers.delete(h);
+    // upstream requires a stable session id for routing / prompt cache
+    if (env.SESSION_HEADER && !headers.has(env.SESSION_HEADER)) {
+      headers.set(
+        env.SESSION_HEADER,
+        request.headers.get(env.SESSION_HEADER) ||
+          env.GATEWAY_DEFAULT_SESSION ||
+          "gateway-default-v1",
+      );
+    }
 
     let body;
     if (request.body && ["POST", "PUT", "PATCH"].includes(request.method)) {
