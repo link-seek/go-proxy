@@ -49,7 +49,7 @@ const cfg = tmpl
   .replace("${REDACT_KEY}", "e2e-key")
   .replace("${SESSION_HEADER}", "x-opencode-session")
   .replace("${GATEWAY_DEFAULT_SESSION}", "gateway-default-v1")
-  .replace('address = "0.0.0.0:8080"', `address = "127.0.0.1:${GW_PORT}"`);
+  .replace("${PORT}", String(GW_PORT));
 const cfgPath = path.join(SHELL, "e2e.capnp");
 fs.writeFileSync(cfgPath, cfg);
 
