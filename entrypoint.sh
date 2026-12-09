@@ -2,10 +2,13 @@
 set -eu
 : "${UPSTREAM_BASE:?UPSTREAM_BASE is required}"
 
-# derive host[:port] from UPSTREAM_BASE for the workerd external service
+# derive host[:port] and scheme for the workerd external service
 UPSTREAM_ADDR=$(printf '%s' "$UPSTREAM_BASE" | sed -e 's|^[^/]*//||' -e 's|/.*$||')
+SCHEME=$(printf '%s' "$UPSTREAM_BASE" | sed -e 's|^\([a-z]*\)://.*|\1|')
+if [ "$SCHEME" = "https" ]; then UPSTREAM_PROTO=https; else UPSTREAM_PROTO=http; fi
 
-export UPSTREAM_ADDR
+export UPSTREAM_ADDR UPSTREAM_PROTO
+export PORT="${PORT:-8080}"
 export REDACT_KEY="${REDACT_KEY:-}"
 export SESSION_HEADER="${SESSION_HEADER:-x-opencode-session}"
 export GATEWAY_DEFAULT_SESSION="${GATEWAY_DEFAULT_SESSION:-gateway-default-v1}"
