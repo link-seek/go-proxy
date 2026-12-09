@@ -1,0 +1,13 @@
+name: test
+on:
+  pull_request:
+  push: {branches: [main]}
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # P1 接入：cargo test + wasm 体积断言 + §/MAC 回归 + 验收矩阵
+      - run: echo "P0 skeleton: no engine yet; P1 will add matrix"
