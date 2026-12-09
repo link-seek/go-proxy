@@ -27,6 +27,7 @@ const gw :Workerd.Worker = (
     (name = "SESSION_HEADER", text = "${SESSION_HEADER}"),
     (name = "GATEWAY_DEFAULT_SESSION", text = "${GATEWAY_DEFAULT_SESSION}"),
     (name = "MAX_BODY_BYTES", text = "20971520"),
+    (name = "DEBUG_ECHO", text = "${DEBUG_ECHO}"),
   ],
   globalOutbound = "upstream",
 );
