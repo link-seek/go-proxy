@@ -27,7 +27,7 @@ if (!ex.engine_init(alloc(fs.readFileSync(RULES)), fs.statSync(RULES).size)) {
 if (!ex.engine_set_key(alloc(Buffer.from("verify-key")), 10)) throw new Error("set_key");
 if (!ex.engine_set_session(alloc(Buffer.from(SESSION)), SESSION.length)) throw new Error("set_session");
 
-const OUT_CAP = 1 << 22;
+const OUT_CAP = 1 << 23;
 const out = ex.walloc(OUT_CAP);
 
 function redactAll(input) {
