@@ -1,13 +1,33 @@
 name: test
 on:
   pull_request:
-  push: {branches: [main]}
+  push:
+    branches: [main]
 permissions: {contents: read}
 jobs:
-  test:
+  engine:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: engine
     steps:
       - uses: actions/checkout@v4
-      # P1 接入：cargo test + wasm 体积断言 + §/MAC 回归 + 验收矩阵
-      - run: echo "P0 skeleton: no engine yet; P1 will add matrix"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: unit tests
+        run: cargo test
+      - name: wasm build
+        run: cargo build --release --target wasm32-unknown-unknown
+      - name: size gate
+        run: |
+          set -euo pipefail
+          W=$(ls target/wasm32-unknown-unknown/release/*.wasm | head -1)
+          ls -l "$W"
+          SZ=$(stat -c%s "$W")
+          echo "wasm bytes: $SZ"
+          [ "$SZ" -lt 900000 ] || { echo "::error::wasm exceeds 900KB gate"; exit 1; }
