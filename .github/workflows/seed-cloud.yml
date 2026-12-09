@@ -1,0 +1,36 @@
+name: seed-cloud-creds
+# 公开仓可读 org secrets：把云 AK 同步进 ops 集群的 Secret（只写入，不打印）。
+on:
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: seed-cloud, cancel-in-progress: false}
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: install kubectl
+        run: |
+          curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl" || \
+          curl -fsSL -o /usr/local/bin/kubectl "https://dl.k8s.io/release/stable/bin/linux/amd64/kubectl"
+          chmod +x /usr/local/bin/kubectl
+          kubectl version --client
+      - name: write secret
+        env:
+          KUBECONFIG_B64: ${{ secrets.OPS_KUBECONFIG_B64 }}
+          HCLOUD_AK: ${{ secrets.PROD_HCLOUD_AK }}
+          HCLOUD_SK: ${{ secrets.PROD_HCLOUD_SK }}
+          ALI_AK: ${{ secrets.ALI_AK }}
+          ALI_SK: ${{ secrets.ALI_SK }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "$KUBECONFIG_B64" | base64 -d > /tmp/kc
+          export KUBECONFIG=/tmp/kc
+          kubectl -n ops-oc create secret generic ops-oc-cloud \
+            --from-literal=HCLOUD_AK="$HCLOUD_AK" \
+            --from-literal=HCLOUD_SK="$HCLOUD_SK" \
+            --from-literal=ALI_AK="$ALI_AK" \
+            --from-literal=ALI_SK="$ALI_SK" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n ops-oc get secret ops-oc-cloud -o jsonpath='{.data}' | python3 -c "import json,sys;d=json.load(sys.stdin);print({k:len(v) for k,v in d.items()})"
