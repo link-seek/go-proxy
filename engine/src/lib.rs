@@ -264,6 +264,27 @@ fn decode_token(key: &[u8], sess: &[u8], tok: &[u8]) -> Option<Vec<u8>> {
 
 // ---------------------------------------------------------------- redaction
 
+/// Longest run of alphabet chars at the tail of a match (skipping trailing
+/// punctuation such as the closing quote in `key="value"`).
+fn tail_run(m: &[u8]) -> Option<(usize, usize)> {
+    let mut end = m.len();
+    while end > 0 && idx_of(m[end - 1]).is_none() {
+        end -= 1;
+    }
+    if end == 0 {
+        return None;
+    }
+    let mut start = end;
+    while start > 0 && idx_of(m[start - 1]).is_some() {
+        start -= 1;
+    }
+    if end - start >= 8 {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
 fn scan_redact(
     buf: &[u8],
     cut_max: usize,
@@ -296,9 +317,25 @@ fn scan_redact(
         }
 
         out.extend_from_slice(&buf[last..m.start()]);
-        match tag.and_then(|t| encode_plain(key, sess, t, plain)) {
-            Some(tok) => out.extend_from_slice(&tok),
-            None => out.extend_from_slice(plain),
+        let mut done = false;
+        if let Some(t) = tag {
+            if let Some(tok) = encode_plain(key, sess, t, plain) {
+                out.extend_from_slice(&tok);
+                done = true;
+            } else if let Some((a, b)) = tail_run(plain) {
+                // match contains quotes/backslashes (e.g. `password="..."`):
+                // redact only the trailing value, keep the punctuation intact
+                out.extend_from_slice(&plain[..a]);
+                match encode_plain(key, sess, t, &plain[a..b]) {
+                    Some(tok) => out.extend_from_slice(&tok),
+                    None => out.extend_from_slice(&plain[a..b]),
+                }
+                out.extend_from_slice(&plain[b..]);
+                done = true;
+            }
+        }
+        if !done {
+            out.extend_from_slice(plain);
         }
         last = m.end();
     }
@@ -620,7 +657,8 @@ mod tests {
 
     const RULES: &str = "72\tSK\tsk-(?:proj-)?[A-Za-z0-9_-]{20,64}\n\
 20\tAK\tAKIA[0-9A-Z]{16}\n\
-520\tBT\tBearer[ \t]+[A-Za-z0-9._~+/=-]{16,512}";
+520\tBT\tBearer[ \t]+[A-Za-z0-9._~+/=-]{16,512}\n\
+160\tPW\t(?i-u)(?:api[_-]?key|secret|token|password)[\"']?[ \t]*[=:][ \t]*[\"'][A-Za-z0-9!@#$%^&*()_+=.~-]{16,128}[\"']";
 
     fn install(rules: &str, key: &[u8], sess: &[u8]) {
         ENGINE.with(|e| *e.borrow_mut() = parse_rules(rules));
@@ -772,6 +810,16 @@ mod tests {
         let expected = red(b);
         assert_eq!(out, expected);
         assert_eq!(restore(&out), b.to_vec());
+    }
+
+    #[test]
+    fn quoted_value_redacted() {
+        install(RULES, b"k1", b"s1");
+        let t = "password=\"abcd1234efgh5678ijkl\"";
+        let m = red(t.as_bytes());
+        assert!(!m.windows(20).any(|w| w == b"abcd1234efgh5678ijkl"), "value leaked");
+        assert_eq!(restore(&m), t.as_bytes());
+        assert!(m.starts_with(b"password=\""));
     }
 
     #[test]
