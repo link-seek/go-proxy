@@ -824,10 +824,9 @@ mod ffi_tests {
             assert!(n > 0, "redact_all failed: {}", n);
             let masked = std::slice::from_raw_parts(op, n as usize).to_vec();
 
-            // placeholder must start with U+00A7 and carry the SK tag
-            assert_eq!(&masked[..2], &[M0, M1]);
-            let tagn = masked.iter().position(|&b| b == b'S').unwrap();
-            assert_eq!(&masked[tagn..tagn + 2], b"SK");
+            // placeholder must be delimited by U+00A7 and carry the SK tag
+            let pos = masked.windows(2).position(|w| w[0] == M0 && w[1] == M1).unwrap();
+            assert_eq!(&masked[pos + 2..pos + 4], b"SK");
             assert!(!masked.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()));
             assert_eq!(masked.len(), input.len() + OVERHEAD);
 
