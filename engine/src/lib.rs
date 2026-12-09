@@ -782,3 +782,99 @@ mod tests {
         assert_eq!(red(text), text.to_vec());
     }
 }
+
+#[cfg(test)]
+mod ffi_tests {
+    use super::*;
+
+    fn put(bytes: &[u8]) -> (*mut u8, usize) {
+        unsafe {
+            let p = walloc(bytes.len());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+            (p, bytes.len())
+        }
+    }
+
+    fn init(rules: &str, key: &[u8], sess: &[u8]) {
+        unsafe {
+            let (rp, rl) = put(rules.as_bytes());
+            assert!(engine_init(rp, rl) > 0);
+            wfree(rp, rl);
+            let (kp, kl) = put(key);
+            assert_eq!(engine_set_key(kp, kl), 1);
+            wfree(kp, kl);
+            let (sp, sl) = put(sess);
+            assert_eq!(engine_set_session(sp, sl), 1);
+            wfree(sp, sl);
+        }
+    }
+
+    const RULES: &str = "72\tSK\tsk-(?:proj-)?[A-Za-z0-9_-]{20,64}\n520\tBT\tBearer[ \t]+[A-Za-z0-9._~+/=-]{16,512}";
+    const SECRET: &str = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmNop";
+
+    #[test]
+    fn exported_abi_roundtrip() {
+        init(RULES, b"k1", b"sess-a");
+        unsafe {
+            let input = format!("hello {} world", SECRET);
+            let (ip, il) = put(input.as_bytes());
+            let cap = il + 65536;
+            let op = walloc(cap);
+            let n = redact_all(ip, il, op, cap);
+            assert!(n > 0, "redact_all failed: {}", n);
+            let masked = std::slice::from_raw_parts(op, n as usize).to_vec();
+
+            // placeholder must start with U+00A7 and carry the SK tag
+            assert_eq!(&masked[..2], &[M0, M1]);
+            let tagn = masked.iter().position(|&b| b == b'S').unwrap();
+            assert_eq!(&masked[tagn..tagn + 2], b"SK");
+            assert!(!masked.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()));
+            assert_eq!(masked.len(), input.len() + OVERHEAD);
+
+            let m = restore_all(op, n as usize, ip, il);
+            assert!(m >= 0, "restore_all failed: {}", m);
+            let back = std::slice::from_raw_parts(ip, m as usize).to_vec();
+            assert_eq!(back, input.as_bytes());
+            wfree(ip, il);
+            wfree(op, cap);
+        }
+    }
+
+    #[test]
+    fn exported_abi_chunked_stream() {
+        init(RULES, b"k1", b"sess-a");
+        unsafe {
+            engine_reset();
+            let input = format!("x Bearer {} y", "Z".repeat(400));
+            let cap = input.len() + 65536;
+            let op = walloc(cap);
+
+            let mut masked: Vec<u8> = Vec::new();
+            let mut off = 0usize;
+            while off < input.len() {
+                let end = (off + 64).min(input.len());
+                let last = if end == input.len() { 1 } else { 0 };
+                let n = redact_chunk(input.as_ptr().add(off), end - off, last, op, cap);
+                assert!(n >= 0, "redact_chunk failed: {}", n);
+                masked.extend_from_slice(std::slice::from_raw_parts(op, n as usize));
+                off = end;
+            }
+            assert!(!masked.windows(20).any(|w| w == b"ZZZZZZZZZZZZZZZZZZZZ"));
+
+            // feed the placeholder back in small chunks: holdback must span it
+            engine_reset();
+            let mut out: Vec<u8> = Vec::new();
+            let mut off = 0usize;
+            while off < masked.len() {
+                let end = (off + 37).min(masked.len());
+                let last = if end == masked.len() { 1 } else { 0 };
+                let n = restore_chunk(masked.as_ptr().add(off), end - off, last, op, cap);
+                assert!(n >= 0, "restore_chunk failed: {}", n);
+                out.extend_from_slice(std::slice::from_raw_parts(op, n as usize));
+                off = end;
+            }
+            assert_eq!(out, input.as_bytes());
+            wfree(op, cap);
+        }
+    }
+}
