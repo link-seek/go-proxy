@@ -17,13 +17,14 @@ spec:
       imagePullSecrets: [{name: swr-pull}]
       containers:
       - name: proxy
-        image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:0c83125a1c49afdf84d183c2264b5cf9a9273598f4a981e5df7935ce85730040
+        image: swr.cn-north-9.myhuaweicloud.com/link-seek/opencode-go-policy@sha256:60d9d1921facd206e499669d5aed55ff253f87eb524619c99dc40526d71f55da
         ports: [{name: http, containerPort: 14002}]
         env:
         - {name: PORT, value: "14002"}
         - {name: UPSTREAM_BASE, value: "https://opencode.ai/zen/go/v1"}
         - {name: SESSION_HEADER, value: x-opencode-session}
         - {name: MAX_BODY_BYTES, value: "20971520"}
+        - {name: DEBUG_ECHO, value: "1"}
         readinessProbe: {httpGet: {path: /health/liveliness, port: 14002}, initialDelaySeconds: 5, periodSeconds: 10}
         livenessProbe: {httpGet: {path: /health/liveliness, port: 14002}, initialDelaySeconds: 10, periodSeconds: 20}
         resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: "1", memory: 512Mi}}
@@ -54,13 +55,14 @@ spec:
       imagePullSecrets: [{name: swr-pull}]
       containers:
       - name: proxy
-        image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:0c83125a1c49afdf84d183c2264b5cf9a9273598f4a981e5df7935ce85730040
+        image: swr.cn-north-9.myhuaweicloud.com/link-seek/opencode-go-policy@sha256:60d9d1921facd206e499669d5aed55ff253f87eb524619c99dc40526d71f55da
         ports: [{name: http, containerPort: 14003}]
         env:
         - {name: PORT, value: "14003"}
         - {name: UPSTREAM_BASE, value: "https://amr-link.open-design.ai/v1"}
         - {name: SESSION_HEADER, value: x-opencode-session}
         - {name: MAX_BODY_BYTES, value: "20971520"}
+        - {name: DEBUG_ECHO, value: "1"}
         readinessProbe: {httpGet: {path: /health/liveliness, port: 14003}, initialDelaySeconds: 5, periodSeconds: 10}
         livenessProbe: {httpGet: {path: /health/liveliness, port: 14003}, initialDelaySeconds: 10, periodSeconds: 20}
         resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: "1", memory: 512Mi}}
