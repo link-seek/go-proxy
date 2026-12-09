@@ -17,7 +17,7 @@ spec:
       imagePullSecrets: [{name: swr-pull}]
       containers:
       - name: proxy
-        image: swr.cn-north-9.myhuaweicloud.com/link-seek/opencode-go-policy@sha256:60d9d1921facd206e499669d5aed55ff253f87eb524619c99dc40526d71f55da
+        image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:503299e06c64317d175aff907a6814ddcf097dfd46923e520cbe74ef52ba7609
         ports: [{name: http, containerPort: 14002}]
         env:
         - {name: PORT, value: "14002"}
@@ -55,7 +55,7 @@ spec:
       imagePullSecrets: [{name: swr-pull}]
       containers:
       - name: proxy
-        image: swr.cn-north-9.myhuaweicloud.com/link-seek/opencode-go-policy@sha256:60d9d1921facd206e499669d5aed55ff253f87eb524619c99dc40526d71f55da
+        image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:503299e06c64317d175aff907a6814ddcf097dfd46923e520cbe74ef52ba7609
         ports: [{name: http, containerPort: 14003}]
         env:
         - {name: PORT, value: "14003"}
