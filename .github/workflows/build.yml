@@ -66,4 +66,5 @@ jobs:
           if git diff --quiet; then echo "no change"; exit 0; fi
           git add deploy
           git commit -m "chore(deploy): pin go-proxy ${GITHUB_SHA::7}"
+          git pull --rebase origin main
           git push
