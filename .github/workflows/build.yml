@@ -3,11 +3,11 @@ on:
   push: {branches: [main]}
   workflow_dispatch:
 permissions: {contents: read, packages: write}
-# P1 接入：buildx → SWR → yq 回写 deploy/*/deployment.yaml 的 digest
+# P1 之后接入：buildx 构建镜像 -> SWR -> 回写 deploy/*/deployment.yaml 的 digest
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: echo "P0 skeleton: image build lands in P1"
+      - run: echo "P0 skeleton - image build lands in P1"
