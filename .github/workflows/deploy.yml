@@ -1,0 +1,33 @@
+name: deploy
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: publish, cancel-in-progress: false}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REG: swr.cn-north-9.myhuaweicloud.com/link-seek
+      MANIFESTS: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy-manifests
+    steps:
+      - uses: actions/checkout@v4
+      - name: install flux
+        run: curl -fsSL https://fluxcd.io/install.sh | sudo bash
+      - name: login + publish
+        env:
+          SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
+          SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+          flux push artifact "oci://$MANIFESTS:latest" \
+            --path=./deploy \
+            --source="$(git config --get remote.origin.url)" \
+            --revision="main@sha1:$(git rev-parse HEAD)" \
+            --ignore-paths '.git/**'
+          flux tag artifact "oci://$MANIFESTS:latest" --tag "v$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)"
