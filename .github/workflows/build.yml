@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency: {group: publish, cancel-in-progress: false}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,6 +19,7 @@ jobs:
     env:
       REG: swr.cn-north-9.myhuaweicloud.com/link-seek
       IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy
+      MANIFESTS: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy-manifests
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -37,7 +39,7 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
             ${{ env.IMAGE }}:latest
-      - name: pin digest into manifests
+      - name: pin digest (working tree)
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
@@ -58,7 +60,17 @@ jobs:
           if not changed:
               raise SystemExit("no manifest matched the image line")
           PY
-      - name: commit pinned digest
+      - name: publish manifests (source of truth for the cluster)
+        run: |
+          set -euo pipefail
+          curl -fsSL https://fluxcd.io/install.sh | sudo bash
+          flux push artifact "oci://$MANIFESTS:latest" \
+            --path=./deploy \
+            --source="$(git config --get remote.origin.url)" \
+            --revision="main@sha1:$(git rev-parse HEAD)" \
+            --ignore-paths '.git/**'
+          flux tag artifact "oci://$MANIFESTS:latest" --tag "v$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)"
+      - name: commit pinned digest (best effort)
         run: |
           set -euo pipefail
           git config user.name "go-proxy-bot"
@@ -66,5 +78,6 @@ jobs:
           if git diff --quiet; then echo "no change"; exit 0; fi
           git add deploy
           git commit -m "chore(deploy): pin go-proxy ${GITHUB_SHA::7}"
-          git pull --rebase origin main
-          git push
+          if ! git push; then
+            echo "::warning::could not push pinned digest (artifact is authoritative); next build will retry"
+          fi
