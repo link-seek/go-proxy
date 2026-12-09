@@ -36,6 +36,17 @@ export async function runCases(base, state, opts = {}) {
     if (!got.includes(SECRET)) throw new Error(`client did not get plaintext: ${got.slice(0, 80)}`);
   });
 
+  await check("缺省注入 session header", async () => {
+    const r = await fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "hi",
+    });
+    if (!r.ok) throw new Error(`status ${r.status}`);
+    const got = state.lastHeaders?.["x-opencode-session"];
+    if (!got) throw new Error("upstream did not receive x-opencode-session");
+  });
+
   await check("Markdown 管道符不改写", async () => {
     const body = "| name | type |\n| a | b |\n";
     const r = await post("/v1/chat/completions", body);
