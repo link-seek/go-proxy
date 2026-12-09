@@ -1,13 +1,69 @@
 name: build
 on:
-  push: {branches: [main]}
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "shell/**"
+      - "Dockerfile"
+      - "entrypoint.sh"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
-permissions: {contents: read, packages: write}
-# P1 之后接入：buildx 构建镜像 -> SWR -> 回写 deploy/*/deployment.yaml 的 digest
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      REG: swr.cn-north-9.myhuaweicloud.com/link-seek
+      IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy
     steps:
       - uses: actions/checkout@v4
-      - run: echo "P0 skeleton - image build lands in P1"
+      - uses: docker/setup-buildx-action@v3
+      - name: login
+        env:
+          SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
+          SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+      - name: build + push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+      - name: pin digest into manifests
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "digest=$DIGEST"
+          python3 - <<'PY'
+          import glob, os, re
+          img = os.environ["IMAGE"]
+          digest = os.environ["DIGEST"]
+          changed = []
+          for p in glob.glob("deploy/*/*.yaml"):
+              s = open(p).read()
+              n = re.sub(r"image:\s*\S+@sha256:[0-9a-f]{64}", f"image: {img}@{digest}", s)
+              if n != s:
+                  open(p, "w").write(n)
+                  changed.append(p)
+          print("updated:", changed)
+          if not changed:
+              raise SystemExit("no manifest matched the image line")
+          PY
+      - name: commit pinned digest
+        run: |
+          set -euo pipefail
+          git config user.name "go-proxy-bot"
+          git config user.email "go-proxy-bot@users.noreply.github.com"
+          if git diff --quiet; then echo "no change"; exit 0; fi
+          git add deploy
+          git commit -m "chore(deploy): pin go-proxy ${GITHUB_SHA::7}"
+          git push
