@@ -57,6 +57,26 @@ node tools/e2e-container.mjs                             # 5 项，真实容器 
 5/5  container e2e      HTTP 119ms / SSE 10ms / 4MB 314ms
 ```
 
+## 运行时约定
+
+| env | 说明 |
+|---|---|
+| `UPSTREAM_BASE` | 上游根地址；scheme 决定 workerd external 用 http 还是 https |
+| `PORT` | 容器内监听端口，默认 8080；hostNetwork 下由 Deployment 指定 14002/14003 |
+| `SESSION_HEADER` | 缺省注入的会话头（上游要求），值取请求头或 `GATEWAY_DEFAULT_SESSION` |
+| `REDACT_KEY` | 可选；不设则用内置开发密钥 |
+| `MAX_BODY_BYTES` | 默认 20MB |
+
+## 发布链
+
+```
+push（engine/shell/Dockerfile）→ build: buildx 推 SWR → 回写 digest → 发布 manifests artifact
+push（deploy/**）             → deploy: 只发布 manifests artifact（不重建镜像）
+Flux: OCIRepository(latest) → Kustomization(path ./ops) → 滚动
+```
+
+> artifact 由 build/deploy 直接发布（不依赖 GITHUB_TOKEN 触发的二次 workflow）。
+
 ## 已知限制
 
 - 请求体是**缓冲后**再脱敏（`await request.arrayBuffer()`），响应侧才是流式。4MB 请求内存峰值约 8MB；改真流式需要 workerd 的 `duplex: half`，留作 P2。
