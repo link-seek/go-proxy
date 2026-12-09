@@ -18,13 +18,14 @@ if (!fs.existsSync(WASM)) {
 }
 fs.copyFileSync(WASM, path.join(SHELL, "engine.wasm"));
 
-const state = { lastBody: Buffer.alloc(0) };
+const state = { lastBody: Buffer.alloc(0), lastHeaders: {} };
 const upstream = http.createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
     const body = Buffer.concat(chunks);
     state.lastBody = body;
+    state.lastHeaders = req.headers;
     if (req.url && req.url.startsWith("/v1/sse")) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       res.write("data: ");
