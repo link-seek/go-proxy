@@ -15,6 +15,7 @@ fi
 
 export UPSTREAM_ADDR UPSTREAM_PROTO UPSTREAM_TLS
 export PORT="${PORT:-8080}"
+export DEBUG_ECHO="${DEBUG_ECHO:-}"
 export REDACT_KEY="${REDACT_KEY:-}"
 export SESSION_HEADER="${SESSION_HEADER:-x-opencode-session}"
 export GATEWAY_DEFAULT_SESSION="${GATEWAY_DEFAULT_SESSION:-gateway-default-v1}"
