@@ -5,9 +5,15 @@ set -eu
 # derive host[:port] and scheme for the workerd external service
 UPSTREAM_ADDR=$(printf '%s' "$UPSTREAM_BASE" | sed -e 's|^[^/]*//||' -e 's|/.*$||')
 SCHEME=$(printf '%s' "$UPSTREAM_BASE" | sed -e 's|^\([a-z]*\)://.*|\1|')
-if [ "$SCHEME" = "https" ]; then UPSTREAM_PROTO=https; else UPSTREAM_PROTO=http; fi
+if [ "$SCHEME" = "https" ]; then
+  UPSTREAM_PROTO=https
+  UPSTREAM_TLS="tlsOptions = (trustBrowserCas = true)"
+else
+  UPSTREAM_PROTO=http
+  UPSTREAM_TLS=""
+fi
 
-export UPSTREAM_ADDR UPSTREAM_PROTO
+export UPSTREAM_ADDR UPSTREAM_PROTO UPSTREAM_TLS
 export PORT="${PORT:-8080}"
 export REDACT_KEY="${REDACT_KEY:-}"
 export SESSION_HEADER="${SESSION_HEADER:-x-opencode-session}"
