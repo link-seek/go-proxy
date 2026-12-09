@@ -4,10 +4,13 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "gw", worker = .gw),
-    (name = "upstream", external = (address = "${UPSTREAM_ADDR}", http = ())),
+    (name = "upstream", external = (
+      address = "${UPSTREAM_ADDR}",
+      ${UPSTREAM_PROTO} = (tlsOptions = (trustBrowserCas = true)),
+    )),
   ],
   sockets = [
-    (name = "http", address = "0.0.0.0:8080", http = (), service = "gw"),
+    (name = "http", address = "0.0.0.0:${PORT}", http = (), service = "gw"),
   ],
 );
 
