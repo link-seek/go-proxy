@@ -20,10 +20,8 @@ spec:
         image: swr.cn-north-9.myhuaweicloud.com/link-seek/opencode-go-policy@sha256:60d9d1921facd206e499669d5aed55ff253f87eb524619c99dc40526d71f55da
         ports: [{name: http, containerPort: 14002}]
         env:
-        - {name: LISTEN, value: "0.0.0.0:14002"}
+        - {name: PORT, value: "14002"}
         - {name: UPSTREAM_BASE, value: "https://opencode.ai/zen/go/v1"}
-        - {name: RULES_FILE, value: /app/rules.json}
-        - {name: RULES_URL, value: "https://pub-d34014c070294990b0822c30aeca4dea.r2.dev/rules.json"}
         - {name: SESSION_HEADER, value: x-opencode-session}
         - {name: MAX_BODY_BYTES, value: "20971520"}
         readinessProbe: {httpGet: {path: /health/liveliness, port: 14002}, initialDelaySeconds: 5, periodSeconds: 10}
@@ -59,10 +57,8 @@ spec:
         image: swr.cn-north-9.myhuaweicloud.com/link-seek/opencode-go-policy@sha256:60d9d1921facd206e499669d5aed55ff253f87eb524619c99dc40526d71f55da
         ports: [{name: http, containerPort: 14003}]
         env:
-        - {name: LISTEN, value: "0.0.0.0:14003"}
+        - {name: PORT, value: "14003"}
         - {name: UPSTREAM_BASE, value: "https://amr-link.open-design.ai/v1"}
-        - {name: RULES_FILE, value: /app/rules.json}
-        - {name: RULES_URL, value: "https://pub-d34014c070294990b0822c30aeca4dea.r2.dev/rules.json"}
         - {name: SESSION_HEADER, value: x-opencode-session}
         - {name: MAX_BODY_BYTES, value: "20971520"}
         readinessProbe: {httpGet: {path: /health/liveliness, port: 14003}, initialDelaySeconds: 5, periodSeconds: 10}
