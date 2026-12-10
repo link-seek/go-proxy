@@ -12,6 +12,9 @@ spec:
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
       nodeSelector: {kubernetes.io/hostname: talos-ops-edge-01}
       tolerations: [{key: dedicated, operator: Equal, value: egress, effect: NoSchedule}]
       imagePullSecrets: [{name: swr-pull}]
@@ -50,6 +53,9 @@ spec:
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
       nodeSelector: {kubernetes.io/hostname: talos-ops-edge-01}
       tolerations: [{key: dedicated, operator: Equal, value: egress, effect: NoSchedule}]
       imagePullSecrets: [{name: swr-pull}]
