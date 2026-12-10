@@ -11,28 +11,48 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use serde_json::Value;
 use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 pub type BoxBody = http_body_util::combinators::BoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
+#[derive(Clone)]
+pub struct Ipv4Resolver;
+
+impl tower::Service<hyper_util::client::legacy::connect::dns::Name> for Ipv4Resolver {
+    type Response = std::vec::IntoIter<std::net::SocketAddr>;
+    type Error = std::io::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: hyper_util::client::legacy::connect::dns::Name) -> Self::Future {
+        Box::pin(async move {
+            let host = name.to_string();
+            let addrs = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let v4: Vec<std::net::SocketAddr> = addrs.filter(|a| a.is_ipv4()).collect();
+            Ok(v4.into_iter())
+        })
+    }
+}
+
 pub type ProxyClient = Client<
-    hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
+    hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector<Ipv4Resolver>>,
     Full<Bytes>,
 >;
 
 pub fn client() -> ProxyClient {
     // Force IPv4: this cluster's edge node has no working IPv6 route, and
     // hyper's default resolver prefers AAAA, causing upstream connect stalls.
-    let resolver = tower::service_fn(|name: hyper_util::client::legacy::connect::dns::Name| async move {
-        let host = name.to_string();
-        let addrs = tokio::net::lookup_host((host.as_str(), 0)).await?;
-        let v4: Vec<std::net::SocketAddr> = addrs.filter(|a| a.is_ipv4()).collect();
-        Ok::<_, std::io::Error>(v4.into_iter())
-    });
-    let http = hyper_util::client::legacy::connect::HttpConnector::new_with_resolver(resolver);
+    let http = hyper_util::client::legacy::connect::HttpConnector::new_with_resolver(Ipv4Resolver);
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()
+        .enable_http1()
         .wrap_connector(http);
     Client::builder(TokioExecutor::new()).build(connector)
 }
