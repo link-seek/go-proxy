@@ -16,6 +16,8 @@ jobs:
         run: cargo test
       - name: release build
         run: cargo build --release
+      - name: e2e (native binary)
+        run: node tools/e2e-native.mjs
       - name: size gate
         run: |
           set -euo pipefail
