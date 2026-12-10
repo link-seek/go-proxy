@@ -10,6 +10,5 @@ FROM scratch
 COPY --from=build /app/target/x86_64-unknown-linux-musl/release/go-proxy /go-proxy
 COPY rules.tsv /app/rules.tsv
 ENV RULES_FILE=/app/rules.tsv
-ENV LISTEN=0.0.0.0:14002
 EXPOSE 14002
 ENTRYPOINT ["/go-proxy"]
