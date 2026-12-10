@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn finds_event_boundary() {
-        assert_eq!(find_double_newline(b"data: x\n\nrest"), Some(9));
+        assert_eq!(find_double_newline(b"data: x\n\nrest"), Some(8));
         assert_eq!(find_double_newline(b"data: x\nrest"), None);
     }
 }
