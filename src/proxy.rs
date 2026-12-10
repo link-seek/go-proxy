@@ -33,6 +33,7 @@ pub fn client() -> ProxyClient {
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()
+        .enable_http1()
         .wrap_connector(http);
     Client::builder(TokioExecutor::new()).build(connector)
 }
