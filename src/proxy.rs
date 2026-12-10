@@ -48,7 +48,8 @@ pub type ProxyClient = Client<
 pub fn client() -> ProxyClient {
     // Force IPv4: this cluster's edge node has no working IPv6 route, and
     // hyper's default resolver prefers AAAA, causing upstream connect stalls.
-    let http = hyper_util::client::legacy::connect::HttpConnector::new_with_resolver(Ipv4Resolver);
+    let mut http = hyper_util::client::legacy::connect::HttpConnector::new_with_resolver(Ipv4Resolver);
+    http.enforce_http(false);
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()
