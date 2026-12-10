@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::proxy::{self, BoxBody, ProxyClient};
 use crate::redact::Rules;
 use bytes::Bytes;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
