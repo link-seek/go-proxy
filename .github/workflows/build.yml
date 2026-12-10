@@ -1,0 +1,83 @@
+name: build
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rules.tsv"
+      - "Dockerfile"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+permissions: {contents: write}
+concurrency: {group: publish, cancel-in-progress: false}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REG: swr.cn-north-9.myhuaweicloud.com/link-seek
+      IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy
+      MANIFESTS: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy-manifests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: login
+        env:
+          SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
+          SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+      - name: build + push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+      - name: pin digest (working tree)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "digest=$DIGEST"
+          python3 - <<'PY'
+          import glob, os, re
+          img = os.environ["IMAGE"]
+          digest = os.environ["DIGEST"]
+          changed = []
+          for p in glob.glob("deploy/*/*.yaml"):
+              s = open(p).read()
+              n = re.sub(r"image:\s*\S+@sha256:[0-9a-f]{64}", f"image: {img}@{digest}", s)
+              if n != s:
+                  open(p, "w").write(n)
+                  changed.append(p)
+          print("updated:", changed)
+          if not changed:
+              raise SystemExit("no manifest matched the image line")
+          PY
+      - name: publish manifests (source of truth for the cluster)
+        run: |
+          set -euo pipefail
+          curl -fsSL https://fluxcd.io/install.sh | sudo bash
+          flux push artifact "oci://$MANIFESTS:latest" \
+            --path=./deploy \
+            --source="$(git config --get remote.origin.url)" \
+            --revision="main@sha1:$(git rev-parse HEAD)" \
+            --ignore-paths '.git/**'
+          flux tag artifact "oci://$MANIFESTS:latest" --tag "v$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)"
+      - name: commit pinned digest (best effort)
+        run: |
+          set -euo pipefail
+          git config user.name "go-proxy-bot"
+          git config user.email "go-proxy-bot@users.noreply.github.com"
+          if git diff --quiet; then echo "no change"; exit 0; fi
+          git add deploy
+          git commit -m "chore(deploy): pin go-proxy ${GITHUB_SHA::7}"
+          if ! git push; then
+            echo "::warning::could not push pinned digest (artifact is authoritative); next build will retry"
+          fi
