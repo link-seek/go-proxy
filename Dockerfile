@@ -6,7 +6,8 @@ COPY src ./src
 COPY rules.tsv ./
 RUN cargo build --release --target x86_64-unknown-linux-musl
 
-FROM scratch
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates
 COPY --from=build /app/target/x86_64-unknown-linux-musl/release/go-proxy /go-proxy
 COPY rules.tsv /app/rules.tsv
 ENV RULES_FILE=/app/rules.tsv
