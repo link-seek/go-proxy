@@ -5,46 +5,23 @@ on:
     branches: [main]
 permissions: {contents: read}
 jobs:
-  engine:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: engine
       - name: unit tests
-        working-directory: engine
         run: cargo test
-      - name: wasm build
-        working-directory: engine
-        run: cargo build --release --target wasm32-unknown-unknown
+      - name: release build
+        run: cargo build --release
+      - name: e2e (native binary)
+        run: node tools/e2e-native.mjs
       - name: size gate
-        working-directory: engine
         run: |
           set -euo pipefail
-          W=$(ls target/wasm32-unknown-unknown/release/*.wasm | head -1)
-          ls -l "$W"
-          SZ=$(stat -c%s "$W")
-          echo "wasm bytes: $SZ"
-          [ "$SZ" -lt 900000 ] || { echo "::error::wasm exceeds 900KB gate"; exit 1; }
-      - name: acceptance matrix (wasm binary)
-        run: node tools/verify.mjs
-      - name: install workerd
-        run: npm install -g workerd@1.20261207.1
-      - name: e2e (HTTP + SSE through workerd)
-        run: node tools/e2e.mjs
-
-  image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    needs: engine
-    steps:
-      - uses: actions/checkout@v4
-      - name: build image
-        run: docker build -t go-proxy:e2e .
-      - name: e2e (container, host network)
-        run: node tools/e2e-container.mjs
+          ls -l target/release/go-proxy
+          SZ=$(stat -c%s target/release/go-proxy)
+          echo "binary bytes: $SZ"
+          [ "$SZ" -lt 20000000 ] || { echo "::error::binary exceeds 20MB"; exit 1; }

@@ -1,0 +1,12 @@
+26	HW	(?:AK|SK)[A-Za-z0-9]{16,24}
+72	SK	sk-(?:proj-)?[A-Za-z0-9_-]{20,64}
+260	GH	gh[pousr]_[A-Za-z0-9]{36,255}
+512	JW	eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}
+20	AK	AKIA[0-9A-Z]{16}
+96	AS	(?i-u)aws[_-]?secret[_-]?access[_-]?key["']?[ \t]*[=:][ \t]*["'][A-Za-z0-9/+=]{40}["']
+8192	PK	(?s)-----BEGIN [A-Z ]{1,32}PRIVATE KEY-----.*?-----END [A-Z ]{1,32}PRIVATE KEY-----
+520	BT	Bearer[ \t]+[A-Za-z0-9._~+/=-]{16,512}
+72	SL	xox[baprs]-[A-Za-z0-9-]{10,64}
+39	GA	AIza[0-9A-Za-z_-]{35}
+160	GS	(?i-u)(?:api[_-]?key|secret|token|password)["']?[ \t]*[=:][ \t]*["'][A-Za-z0-9!@#$%^&*()_+=.~-]{16,128}["']
+300	DB	(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^ \t"']{8,256}

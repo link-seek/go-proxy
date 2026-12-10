@@ -1,26 +1,15 @@
-# go-proxy image: build the wasm engine, then run it under workerd.
-# The image contains no service name, port, upstream or key — all injected at runtime.
+FROM rust:1.85-alpine AS build
+RUN apk add --no-cache musl-dev build-base perl
+WORKDIR /app
+COPY Cargo.toml ./
+COPY src ./src
+COPY rules.tsv ./
+RUN cargo build --release --target x86_64-unknown-linux-musl
 
-FROM rust:1.85-bookworm AS build
-WORKDIR /src
-COPY engine ./engine
-RUN rustup target add wasm32-unknown-unknown \
- && cargo build --release --manifest-path engine/Cargo.toml --target wasm32-unknown-unknown
-
-FROM debian:bookworm-slim AS runtime
-ARG WORKERD_VERSION=1.20261207.1
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl gettext-base \
- && rm -rf /var/lib/apt/lists/* \
- && curl -fsSL "https://github.com/cloudflare/workerd/releases/download/v${WORKERD_VERSION}/workerd-linux-64.gz" \
-    | gunzip > /usr/local/bin/workerd \
- && chmod +x /usr/local/bin/workerd
-
-COPY shell /app/shell
-COPY --from=build /src/engine/target/wasm32-unknown-unknown/release/policy_engine.wasm /app/shell/engine.wasm
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
-
-# 8080 inside the container; the Service maps 14002/14003 -> 8080.
-EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+FROM scratch
+COPY --from=build /app/target/x86_64-unknown-linux-musl/release/go-proxy /go-proxy
+COPY rules.tsv /app/rules.tsv
+ENV RULES_FILE=/app/rules.tsv
+ENV LISTEN=0.0.0.0:14002
+EXPOSE 14002
+ENTRYPOINT ["/go-proxy"]

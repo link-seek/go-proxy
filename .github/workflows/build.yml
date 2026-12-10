@@ -3,14 +3,14 @@ on:
   push:
     branches: [main]
     paths:
-      - "engine/**"
-      - "shell/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rules.tsv"
       - "Dockerfile"
-      - "entrypoint.sh"
       - ".github/workflows/build.yml"
   workflow_dispatch:
-permissions:
-  contents: write
+permissions: {contents: write}
 concurrency: {group: publish, cancel-in-progress: false}
 jobs:
   build:
