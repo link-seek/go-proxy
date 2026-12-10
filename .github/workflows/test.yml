@@ -1,0 +1,25 @@
+name: test
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: unit tests
+        run: cargo test
+      - name: release build
+        run: cargo build --release
+      - name: size gate
+        run: |
+          set -euo pipefail
+          ls -l target/release/go-proxy
+          SZ=$(stat -c%s target/release/go-proxy)
+          echo "binary bytes: $SZ"
+          [ "$SZ" -lt 20000000 ] || { echo "::error::binary exceeds 20MB"; exit 1; }
