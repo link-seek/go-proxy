@@ -35,6 +35,7 @@ impl tower::Service<hyper_util::client::legacy::connect::dns::Name> for Ipv4Reso
             let host = name.to_string();
             let addrs = tokio::net::lookup_host((host.as_str(), 0)).await?;
             let v4: Vec<std::net::SocketAddr> = addrs.filter(|a| a.is_ipv4()).collect();
+            println!("resolve {} -> {:?}", host, v4);
             Ok(v4.into_iter())
         })
     }
@@ -148,6 +149,7 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
     let resp = match tokio::time::timeout(state.config.upstream_timeout, state.client.request(req)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
+            println!("upstream error: {:?}", e);
             tracing::warn!(error = %e, "upstream request failed");
             return Ok(err_json(StatusCode::BAD_GATEWAY, "upstream unavailable"));
         }
