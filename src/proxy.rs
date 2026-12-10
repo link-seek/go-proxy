@@ -21,11 +21,19 @@ pub type ProxyClient = Client<
 >;
 
 pub fn client() -> ProxyClient {
+    // Force IPv4: this cluster's edge node has no working IPv6 route, and
+    // hyper's default resolver prefers AAAA, causing upstream connect stalls.
+    let resolver = tower::service_fn(|name: hyper_util::client::legacy::connect::dns::Name| async move {
+        let host = name.to_string();
+        let addrs = tokio::net::lookup_host((host.as_str(), 0)).await?;
+        let v4: Vec<std::net::SocketAddr> = addrs.filter(|a| a.is_ipv4()).collect();
+        Ok::<_, std::io::Error>(v4.into_iter())
+    });
+    let http = hyper_util::client::legacy::connect::HttpConnector::new_with_resolver(resolver);
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()
-        .enable_http1()
-        .build();
+        .wrap_connector(http);
     Client::builder(TokioExecutor::new()).build(connector)
 }
 
