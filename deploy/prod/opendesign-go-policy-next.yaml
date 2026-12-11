@@ -72,6 +72,7 @@ spec:
             httpGet: {path: /health/liveliness, port: 14003}
             periodSeconds: 5
             failureThreshold: 30
+          # 实测 2–3Mi/副本；requests 按 5× 余量给，避免小节点被虚高占用
           resources:
-            requests: {cpu: 50m, memory: 64Mi}
+            requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: "1", memory: 512Mi}
