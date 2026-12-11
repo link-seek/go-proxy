@@ -1,4 +1,6 @@
 name: build
+# 原生多架构构建：amd64 在 ubuntu-latest，arm64 在 ubuntu-24.04-arm（不用 QEMU）。
+# 两个 job 各推单架构镜像，merge job 用 imagetools 合成 manifest list + pin digest。
 on:
   push:
     branches: [main]
@@ -12,14 +14,22 @@ on:
   workflow_dispatch:
 permissions: {contents: write}
 concurrency: {group: publish, cancel-in-progress: false}
+env:
+  REG: swr.cn-north-9.myhuaweicloud.com/link-seek
+  IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy
+  MANIFESTS: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy-manifests
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    env:
-      REG: swr.cn-north-9.myhuaweicloud.com/link-seek
-      IMAGE: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy
-      MANIFESTS: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy-manifests
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -30,21 +40,43 @@ jobs:
         run: |
           set -euo pipefail
           echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
-      - name: build + push
-        id: build
+      - name: build + push (${{ matrix.arch }})
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
-      - name: pin digest (working tree)
+          platforms: linux/${{ matrix.arch }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: login
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          SWR_LOGIN_USER: ${{ secrets.SWR_LOGIN_USER }}
+          SWR_LOGIN_PASS: ${{ secrets.SWR_LOGIN_PASS }}
         run: |
           set -euo pipefail
+          echo "$SWR_LOGIN_PASS" | docker login "$REG" -u "$SWR_LOGIN_USER" --password-stdin
+      - name: merge manifest list
+        id: merge
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            -t "$IMAGE:$GITHUB_SHA" \
+            -t "$IMAGE:latest" \
+            "$IMAGE:$GITHUB_SHA-amd64" "$IMAGE:$GITHUB_SHA-arm64"
+          DIGEST="$(docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" --format '{{.Manifest.Digest}}')"
           echo "digest=$DIGEST"
+          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
+      - name: pin digest (working tree)
+        run: |
+          set -euo pipefail
           python3 - <<'PY'
           import glob, os, re
           img = os.environ["IMAGE"]
@@ -77,7 +109,7 @@ jobs:
           git config user.email "go-proxy-bot@users.noreply.github.com"
           if git diff --quiet; then echo "no change"; exit 0; fi
           git add deploy
-          git commit -m "chore(deploy): pin go-proxy ${GITHUB_SHA::7}"
+          git commit -m "chore(deploy): pin go-proxy multi-arch ${GITHUB_SHA::7}"
           if ! git push; then
             echo "::warning::could not push pinned digest (artifact is authoritative); next build will retry"
           fi
