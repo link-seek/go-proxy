@@ -21,12 +21,26 @@ spec:
     spec:
       imagePullSecrets:
         - name: swr-pull
-      # 出口绑定：与现网一致，落 nh6 出口节点（gpt-go-policy 已退役，内存已腾出）
-      nodeSelector:
-        kubernetes.io/hostname: talos-nh6-3nd
+      # 跨架构调度：1 副本在 arm64（dxp/edk），1 副本在 amd64（workload/edge），
+      # 单架构节点故障不影响网关；镜像为 multi-arch manifest list。
       tolerations:
+        - {key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule}
         - {key: dedicated, operator: Equal, value: egress, effect: NoSchedule}
         - {key: node.link-seek/edge, operator: Equal, value: "true", effect: NoSchedule}
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - {key: node.link-seek/tier, operator: In, values: [workload]}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/arch
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: opencode-go-policy-next
       dnsPolicy: None
       dnsConfig:
         nameservers: ["1.1.1.1", "8.8.8.8"]
