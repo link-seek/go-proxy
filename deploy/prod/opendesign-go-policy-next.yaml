@@ -1,0 +1,62 @@
+# A/prod 双跑实例：opendesign（14003）。契约见 talos-ops#3 §8。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opendesign-go-policy-next
+  namespace: gateway
+  labels:
+    app: opendesign-go-policy-next
+    app.kubernetes.io/part-of: go-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: opendesign-go-policy-next
+  template:
+    metadata:
+      labels:
+        app: opendesign-go-policy-next
+    spec:
+      imagePullSecrets:
+        - name: swr-pull
+      nodeSelector:
+        kubernetes.io/hostname: talos-nh6-3nd
+      tolerations:
+        - {key: dedicated, operator: Equal, value: egress, effect: NoSchedule}
+        - {key: node.link-seek/edge, operator: Equal, value: "true", effect: NoSchedule}
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["1.1.1.1", "8.8.8.8"]
+        options:
+          - {name: ndots, value: "2"}
+      containers:
+        - name: proxy
+          image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:dba822115f60f162b4d09f6254ede114dc4ea078a84803dfc26443df603e67ae
+          ports:
+            - {name: http, containerPort: 14003}
+          env:
+            - {name: LISTEN, value: "0.0.0.0:14003"}
+            - {name: UPSTREAM_BASE, value: "https://amr-link.open-design.ai/v1"}
+            - {name: RULES_FILE, value: "/app/rules.tsv"}
+            - {name: RULES_URL, value: "https://pub-d34014c070294990b0822c30aeca4dea.r2.dev/rules.json"}
+            - {name: SESSION_HEADER, value: x-opencode-session}
+            - {name: MAX_BODY_BYTES, value: "20971520"}
+          readinessProbe:
+            httpGet: {path: /health/liveliness, port: 14003}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /health/liveliness, port: 14003}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet: {path: /health/liveliness, port: 14003}
+            periodSeconds: 5
+            failureThreshold: 30
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: "1", memory: 512Mi}
