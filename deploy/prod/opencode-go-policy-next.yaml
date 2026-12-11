@@ -21,12 +21,10 @@ spec:
     spec:
       imagePullSecrets:
         - name: swr-pull
-      # 出口绑定：与现网 opencode-go-policy 同节点（原为 nodeName，改为等价 nodeSelector）
+      # 双跑验证用：落在内存充裕的 LAN workload 节点（dxp/edk），不挤占 nh6 出口小节点。
+      # 切流后旧 Pod 删掉、nh6 腾出内存，再把 nodeSelector 改回 talos-nh6-3nd（另开 PR）。
       nodeSelector:
-        kubernetes.io/hostname: talos-nh6-3nd
-      tolerations:
-        - {key: dedicated, operator: Equal, value: egress, effect: NoSchedule}
-        - {key: node.link-seek/edge, operator: Equal, value: "true", effect: NoSchedule}
+        node.link-seek/tier: workload
       dnsPolicy: None
       dnsConfig:
         nameservers: ["1.1.1.1", "8.8.8.8"]

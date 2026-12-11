@@ -19,11 +19,9 @@ spec:
     spec:
       imagePullSecrets:
         - name: swr-pull
+      # 双跑验证用：落在内存充裕的 LAN workload 节点；切流后改回 talos-nh6-3nd（另开 PR）。
       nodeSelector:
-        kubernetes.io/hostname: talos-nh6-3nd
-      tolerations:
-        - {key: dedicated, operator: Equal, value: egress, effect: NoSchedule}
-        - {key: node.link-seek/edge, operator: Equal, value: "true", effect: NoSchedule}
+        node.link-seek/tier: workload
       dnsPolicy: None
       dnsConfig:
         nameservers: ["1.1.1.1", "8.8.8.8"]
