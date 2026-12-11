@@ -1,0 +1,24 @@
+# 迁移不变量：Service 名 / namespace / 端口保持不变。
+# 双跑期 selector 仍指旧 label（app: xxx）；切流 PR 只改这里两个 selector，
+# 验证 14002/14003 健康后再删旧 Deployment（禁同名原地替换）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: opencode-go-policy
+  namespace: gateway
+spec:
+  selector:
+    app: opencode-go-policy
+  ports:
+    - {name: http, port: 14002, targetPort: 14002}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opendesign-go-policy
+  namespace: gateway
+spec:
+  selector:
+    app: opendesign-go-policy
+  ports:
+    - {name: http, port: 14003, targetPort: 14003}
