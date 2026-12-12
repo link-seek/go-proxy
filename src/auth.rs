@@ -1,6 +1,35 @@
 use hyper::header::HeaderName;
 use hyper::HeaderMap;
 
+/// Resolve the session id for this request: configured header, else
+/// x-session-id, else the gateway default. Used both as the upstream
+/// session header and as the redact tweak.
+pub fn resolve_session(
+    incoming: &HeaderMap,
+    session_header: Option<&str>,
+    default_session: &str,
+) -> String {
+    if let Some(name) = session_header {
+        if let Ok(header) = HeaderName::from_bytes(name.as_bytes()) {
+            if let Some(v) = incoming.get(&header) {
+                if let Ok(val) = v.to_str() {
+                    if !val.is_empty() {
+                        return val.to_string();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(v) = incoming.get("x-session-id") {
+        if let Ok(val) = v.to_str() {
+            if !val.is_empty() {
+                return val.to_string();
+            }
+        }
+    }
+    default_session.to_string()
+}
+
 /// Ensure the configured upstream session header is present.
 /// When SESSION_HEADER is unset, the gateway is a pure pass-through for headers.
 pub fn ensure_session_header(

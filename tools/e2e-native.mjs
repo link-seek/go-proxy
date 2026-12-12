@@ -8,12 +8,14 @@ const SECRET = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmNop";
 const PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----";
 
 let lastBody = Buffer.alloc(0);
+const bodies = []; // every upstream body, in arrival order
 const upstream = http.createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
     const body = Buffer.concat(chunks);
     lastBody = body;
+    bodies.push(body);
     if (req.headers["x-mock-unknown"] === "1") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ echo: "§SKdeadbeefdeadbeef§" }));
@@ -107,6 +109,30 @@ async function main() {
     const got = await r.text();
     check("unicode/quotes: upstream no secret", !lastBody.toString().includes(SECRET));
     check("unicode/quotes: restored", got.includes(SECRET) && got.includes("中文"), got.slice(0, 120));
+  }
+
+  // 6) deterministic tokens: same session twice -> byte-identical upstream
+  //    bodies; different session -> different placeholder.
+  {
+    const mk = (sess) =>
+      fetch(`${base}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-opencode-session": sess, "x-skip-restore-check": "1" },
+        body: JSON.stringify({ messages: [{ role: "user", content: `det ${SECRET} det` }] }),
+      });
+    const before = bodies.length;
+    const r1 = await mk("sess-det-1");
+    await r1.text();
+    const r2 = await mk("sess-det-1");
+    await r2.text();
+    const r3 = await mk("sess-det-2");
+    await r3.text();
+    const b1 = bodies[before]?.toString("utf8") || "";
+    const b2 = bodies[before + 1]?.toString("utf8") || "";
+    const b3 = bodies[before + 2]?.toString("utf8") || "";
+    const tok = (t) => t.match(/§[A-Z]{2}[0-9a-f]{16}§/)?.[0] || "";
+    check("deterministic: same session byte-identical", b1 !== "" && b1 === b2);
+    check("deterministic: cross-session token differs", tok(b1) !== "" && tok(b1) !== tok(b3), `${tok(b1)} vs ${tok(b3)}`);
   }
 
   proc.kill("SIGTERM");
