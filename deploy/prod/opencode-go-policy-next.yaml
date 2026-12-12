@@ -48,7 +48,7 @@ spec:
           - {name: ndots, value: "2"}
       containers:
         - name: proxy
-          image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:de8de4d824c15ccde8e4d438cae47d4b76947c8aef584b5a8c4fb4118f7dcf8a
+          image: swr.cn-north-9.myhuaweicloud.com/link-seek/go-proxy@sha256:c47f42e43a86e512eaad001e445b88fef93ef20801bb55e30e2d5f528d5a90fc
           ports:
             - {name: http, containerPort: 14002}
           env:
