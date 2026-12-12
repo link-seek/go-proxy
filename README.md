@@ -1,91 +1,79 @@
 # go-proxy
 
-AI 上行脱敏网关（基础款）：一个 Rust 引擎 + 一个 workerd 壳，一个镜像，多个上游实例。
+AI 上行脱敏网关：原生 Rust 网关（hyper/tokio），一个镜像、多个上游实例。
+请求侧脱敏、响应侧精确还原，SSE 与非流式均透传。
 
 ## 边界
 
-- 只做：密钥脱敏（12 条规则，单 pass）、占位符 + 精确还原、SSE/非流式透传、规则热更新、header 卫生。
-- 不做：增量脱敏、vault、限流计费、管理 UI、路由分发（交给 Caddy）。
+- 只做：密钥脱敏（12 条规则，单 pass）、确定性占位符 + 精确还原、SSE/非流式透传、规则热更新、会话头注入。
+- 不做：限流计费、管理 UI、路由分发（交给 Caddy/上游）、语义压缩（历史摘要类归客户端）。
 
 ## 目录
 
 | 路径 | 作用 |
 |---|---|
-| `engine/` | Rust cdylib：规则编译 + 脱敏/还原（`§` + Feistel-FPE + MAC + session tweak，无状态） |
-| `shell/index.js` | 壳：byte 级 `redact_chunk` / `restore_chunk` 接线 + header 卫生 + SSE 流式还原 |
-| `shell/rules.tsv` | 12 条规则 + 2 字母 tag（引擎输入格式） |
-| `shell/gw.capnp.tmpl` | workerd 配置模板（运行时 envsubst 渲染；镜像内无上游/密钥/端口） |
-| `entrypoint.sh` | 渲染 capnp → `workerd serve` |
-| `Dockerfile` | 多阶段：rust 编 wasm → debian + workerd |
-| `tools/verify.mjs` | 引擎验收：直接跑编译产物 |
-| `tools/e2e*.mjs` | workerd / 容器端到端（HTTP + SSE + 4MB） |
-| `deploy/base/` | Deployment/Service 骨架 |
-| `deploy/ops/` | ops 实例（opencode 14002 / opendesign 14003，`gateway` ns，契约冻结） |
-| `deploy/prod/` | prod 实例（由 prod 智能体填，Service 名/端口必须一致） |
+| `src/main.rs` / `src/server.rs` | 启动与监听、健康检查 |
+| `src/proxy.rs` | 请求转发、响应收集/SSE 分流、session 解析接线 |
+| `src/redact.rs` | 规则编译、JSON/文本脱敏、确定性占位符、Vault 还原 |
+| `src/sse.rs` | SSE 流式还原（content/tool_calls.arguments 跨片缓冲） |
+| `src/auth.rs` | `resolve_session` 与上游会话头注入 |
+| `src/config.rs` | env 配置（`REDACT_KEY` 必填，见下） |
+| `rules.tsv` | 12 条脱敏规则（构建时 COPY 进镜像，真源在本仓） |
+| `deploy/ops/` | ops 实例（opencode 14002 / opendesign 14003，gateway ns） |
+| `deploy/prod/` | prod 实例（-next 双跑 Deployment，Service selector 切流） |
+| `tools/e2e-native.mjs` | mock 上游端到端（HTTP/SSE/PEM/确定性/P0 门槛） |
+| `engine/`、`shell/` | 历史 wasm/workerd 版（已退役，不再构建，仅归档参考） |
 
-## 设计要点
+## 脱敏设计
 
 ```text
-§ TAG(2) CIPHER(n) CK(6) §
+§ TAG(2) hex(16) §        （固定 22 字节）
+hex = HMAC-SHA256(REDACT_KEY, "gp-det-v1" ‖ 0 ‖ tag ‖ 0 ‖ session ‖ 0 ‖ orig) 前 8 字节
 ```
 
-- `§`（U+00A7）不在密文字母表里 → 不会被 Markdown 表格 `|a|b|` 或普通文本碰撞。
-- `CIPHER` 是等长 Luby-Rockoff（Feistel）置换，tweak = `tag ‖ session`；同一密钥在不同会话得到不同占位符，**跨会话无法互还原**。
-- `CK` 是 6 位 base62 HMAC；校验不过就原样输出 —— 模型自己编的 `§...§` 永远不会被改写。
-- 无 vault、无映射表 → `replicas: 2 + RollingUpdate` 可行。
-
-## 验收（CI 每次跑，两个 job）
-
-```bash
-# job engine
-cargo test --manifest-path engine/Cargo.toml            # 13 项单测
-cargo build --release --target wasm32-unknown-unknown   # 体积门禁 < 900KB
-node tools/verify.mjs                                    # 8 项，直接跑 wasm
-npm install -g workerd && node tools/e2e.mjs             # 5 项，真实 workerd + mock upstream
-
-# job image
-docker build -t go-proxy:e2e .
-node tools/e2e-container.mjs                             # 5 项，真实容器 + host network
-```
-
-最近一次（run 48278529633）：
-
-```
-13/13 单测   wasm 851,528 B
-8/8  wasm 验收          4MB: 83ms
-5/5  workerd e2e        HTTP 61ms / SSE 7ms / 4MB 162ms
-5/5  container e2e      HTTP 119ms / SSE 10ms / 4MB 314ms
-```
+- **确定性**：同密钥 + 同 session + 同原文 → 同占位符，跨请求、跨副本一致。前缀字节稳定，prompt cache 不受影响（这是刻意的，随机占位符会让每轮上行字节变化、缓存命中归零）。
+- **session tweak**：占位符混入本请求解析出的 session id；跨 session 得到不同占位符且不可还原。解析链：配置的 `SESSION_HEADER` > `x-session-id` > `GATEWAY_DEFAULT_SESSION`（默认 `gateway-default-v1`，无头请求共用该 tweak，代码打 warn 日志）。
+- **精确还原**：每请求 Vault 保存 `orig ↔ token` 映射，响应（HTTP JSON / SSE delta / tool_calls 参数）按映射还原；未知令牌（模型自创）原样输出。
+- **碰撞**：64 位截断碰撞时按 ctr 循环换候选（`orig`、`orig#tag`、`orig#tag#ctr`…），绝不覆盖既有映射。
+- **data URI**：base64 payload 区间跳过脱敏（替换会破坏 URI 并被上游拒绝），区间外照常脱敏。
+- `§`（U+00A7）不在密文字母表内，不与普通文本/Markdown 表格碰撞。
 
 ## 运行时约定
 
 | env | 说明 |
 |---|---|
-| `UPSTREAM_BASE` | 上游根地址；scheme 决定 workerd external 用 http 还是 https |
-| `PORT` | 容器内监听端口，默认 8080；hostNetwork 下由 Deployment 指定 14002/14003 |
-| `SESSION_HEADER` | 缺省注入的会话头（上游要求），值取请求头或 `GATEWAY_DEFAULT_SESSION` |
-| `REDACT_KEY` | 可选；不设则用内置开发密钥 |
-| `MAX_BODY_BYTES` | 默认 20MB |
+| `REDACT_KEY` | **必填**：缺失/空/等于内置 dev 密钥时拒绝启动（fail-closed）。见 `docs/redact-key-rotation.md` |
+| `UPSTREAM_BASE` | 上游根地址，如 `https://opencode.ai/zen/go/v1` |
+| `PORT` / `LISTEN` | 监听端口，默认 `14002`；hostNetwork 下由 Deployment 指定 |
+| `SESSION_HEADER` | 上游会话头名（如 `x-opencode-session`）；未设时不注入头，但 tweak 仍按 `x-session-id`/默认解析 |
+| `GATEWAY_DEFAULT_SESSION` | 无 session 头时的默认 tweak，缺省 `gateway-default-v1` |
+| `RULES_FILE` | 规则文件路径，默认 `/app/rules.tsv`（可热更新） |
+| `MAX_BODY_BYTES` | 请求体上限，默认 20MB |
+
+## 验收（CI，test workflow）
+
+```bash
+cargo test                    # 单元测试（脱敏往返/确定性/跨session/密钥门槛/session 链）
+cargo build --release
+node tools/e2e-native.mjs     # mock 上游：HTTP/SSE/PEM/未知令牌/确定性字节一致/P0 拒绝启动
+```
 
 ## 发布链
 
+```text
+push（src/**、Cargo.toml、rules.tsv、Dockerfile）→ build: 多架构构建推 SWR → 回写 digest pin → 发布 manifests artifact
+push（deploy/**）                                  → deploy: 只发布 manifests artifact（不重建镜像）
+Flux: OCIRepository(latest) → Kustomization（ops: ./ops，prod: ./prod）→ 滚动
 ```
-push（engine/shell/Dockerfile）→ build: buildx 推 SWR → 回写 digest → 发布 manifests artifact
-push（deploy/**）             → deploy: 只发布 manifests artifact（不重建镜像）
-Flux: OCIRepository(latest) → Kustomization(path ./ops) → 滚动
-```
-
-> artifact 由 build/deploy 直接发布（不依赖 GITHUB_TOKEN 触发的二次 workflow）。
 
 ## 已知限制
 
-- 请求体是**缓冲后**再脱敏（`await request.arrayBuffer()`），响应侧才是流式。4MB 请求内存峰值约 8MB；改真流式需要 workerd 的 `duplex: half`，留作 P2。
-- 密文只覆盖可打印 ASCII（排除 `"` 与 `\`）。命中里带引号的（如 `password="…"`）只脱敏尾部值段，标点保持原样；值段短于 8 字节时不处理（12 条规则阈值都 ≥16，不触发）。
-- 上游若对 `reasoning_content` 等字段签名，改写会让签名失效 —— 上线前需确认。
+- JSON 请求体走 parse → 脱敏 → 紧凑重序列化（键字典序、无空格）：确定性变换，字节稳定；数字格式会被规范化。
+- 同 session 内同密钥 → 同占位符，存在等价泄露（同一明文跨请求可关联）：靠强密钥 + session 隔离兜底，密钥必须按 `docs/redact-key-rotation.md` 轮换，不得使用内置 dev 密钥。
+- 请求体全量缓冲后脱敏（响应侧流式）；SSE 的 `reasoning_content` 按片还原，跨片切断的占位符可能漏还原（content 与 tool_calls 有跨片缓冲）。
+- 规则命中面较宽（`password="…"`、`postgres://…`、JWT 等），误伤代码文本时靠确定性占位符保证缓存不被破坏。
 
 ## 迁移不变量（破一条就停）
 
 `gateway` namespace、Service 名 `opencode-go-policy` / `opendesign-go-policy`、
-端口 14002 / 14003 —— 与 `talos-ops/apps/gateway/go-proxies.yaml` 逐字一致。
-
-Refs: link-seek/talos-ops#3
+端口 14002 / 14003。
