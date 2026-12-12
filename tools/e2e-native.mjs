@@ -8,6 +8,7 @@ const SECRET = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmNop";
 const PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----";
 
 let lastBody = Buffer.alloc(0);
+let lastHeaders = {};
 const bodies = []; // every upstream body, in arrival order
 const upstream = http.createServer((req, res) => {
   const chunks = [];
@@ -15,6 +16,7 @@ const upstream = http.createServer((req, res) => {
   req.on("end", () => {
     const body = Buffer.concat(chunks);
     lastBody = body;
+    lastHeaders = req.headers;
     bodies.push(body);
     if (req.headers["x-mock-unknown"] === "1") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -64,7 +66,7 @@ async function main() {
   const post = (body, headers = {}) =>
     fetch(`${base}/v1/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-opencode-session": "sess-e2e", ...headers },
+      headers: { "content-type": "application/json", "accept-encoding": "gzip, deflate", "x-opencode-session": "sess-e2e", ...headers },
       body,
     });
 
@@ -75,6 +77,7 @@ async function main() {
     const got = await r.text();
     check("HTTP: upstream no secret", !lastBody.toString().includes(SECRET), lastBody.toString().slice(0, 80));
     check("HTTP: client restored", got.includes(SECRET), got.slice(0, 80));
+    check("HTTP: accept-encoding stripped", !("accept-encoding" in lastHeaders), String(lastHeaders["accept-encoding"] ?? ""));
   }
 
   // 2) SSE

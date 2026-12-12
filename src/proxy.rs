@@ -120,6 +120,11 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
 
     let mut up_headers = hyper::HeaderMap::new();
     for (k, v) in headers.iter() {
+        // The response side only supports identity encoding (compressed
+        // upstream bodies are rejected below), so never advertise gzip/br.
+        if k.as_str() == "accept-encoding" {
+            continue;
+        }
         if !hop_by_hop(k) {
             let _ = up_headers.insert(k.clone(), v.clone());
         }
