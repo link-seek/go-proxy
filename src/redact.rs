@@ -333,8 +333,7 @@ mod tests {
     #[test]
     fn cross_request_same_session_stable() {
         let r = rules();
-        let secret =
-            "§§GS622bd322ec0a6bf7§§";
+        let secret = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmN";
         let mut a = Vault::with_context(b"test-key".to_vec(), "sess-1".to_string());
         let masked_a = r.mask_text(&mut a, secret);
         let mut b = Vault::with_context(b"test-key".to_vec(), "sess-1".to_string());
@@ -347,8 +346,7 @@ mod tests {
     #[test]
     fn cross_session_different_token() {
         let r = rules();
-        let secret =
-            "§§GS622bd322ec0a6bf7§§";
+        let secret = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmN";
         let mut a = Vault::with_context(b"test-key".to_vec(), "sess-1".to_string());
         let masked_a = r.mask_text(&mut a, secret);
         let mut c = Vault::with_context(b"test-key".to_vec(), "sess-2".to_string());
