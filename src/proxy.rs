@@ -100,9 +100,14 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
             .map(|v| v.starts_with("text/"))
             .unwrap_or(false);
 
+    let session = auth::resolve_session(
+        &headers,
+        state.config.session_header.as_deref(),
+        &state.config.default_session,
+    );
     let rules = Arc::clone(&state.rules);
     let input = body_bytes;
-    let (body_out, vault) = match tokio::task::spawn_blocking(move || rules.redact_body(input, is_json)).await {
+    let (body_out, vault) = match tokio::task::spawn_blocking(move || rules.redact_body(input, is_json, &session)).await {
         Ok(v) => v,
         Err(_) => return Ok(err_json(StatusCode::INTERNAL_SERVER_ERROR, "redact task failed")),
     };

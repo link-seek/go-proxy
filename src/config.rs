@@ -13,6 +13,7 @@ pub struct Config {
     pub max_body: usize,
     pub session_header: Option<String>,
     pub default_session: String,
+    pub redact_key: Vec<u8>,
 }
 
 impl Config {
@@ -38,6 +39,9 @@ impl Config {
                 .filter(|s| !s.is_empty()),
             default_session: env::var("GATEWAY_DEFAULT_SESSION")
                 .unwrap_or_else(|_| "gateway-default-v1".into()),
+            redact_key: env::var("REDACT_KEY")
+                .map(|s| s.into_bytes())
+                .unwrap_or_else(|_| b"go-proxy-dev-key-do-not-use".to_vec()),
         }
     }
 }

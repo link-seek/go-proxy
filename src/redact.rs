@@ -1,5 +1,6 @@
 use regex::Regex;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
@@ -19,22 +20,28 @@ struct CompiledRule {
 pub struct Rules {
     rules: RwLock<Vec<CompiledRule>>,
     combined: RwLock<Regex>,
+    redact_key: Vec<u8>,
 }
 
 impl Rules {
     pub fn new(config: &Config) -> Self {
         let text = std::fs::read_to_string(&config.rules_file)
             .unwrap_or_else(|e| panic!("read rules {}: {e}", config.rules_file.display()));
-        Self::from_text(&text)
+        Self::from_text_with_key(&text, config.redact_key.clone())
     }
 
     pub fn from_text(text: &str) -> Self {
+        Self::from_text_with_key(text, b"go-proxy-dev-key-do-not-use".to_vec())
+    }
+
+    pub fn from_text_with_key(text: &str, redact_key: Vec<u8>) -> Self {
         let rules = compile_rules(text);
         assert!(!rules.is_empty(), "no valid rules");
         let combined = build_combined(&rules).expect("combined regex");
         Self {
             rules: RwLock::new(rules),
             combined: RwLock::new(combined),
+            redact_key,
         }
     }
 
@@ -85,8 +92,8 @@ impl Rules {
     /// Redact a whole body. JSON bodies are walked as JSON (so restore is
     /// string-safe); other UTF-8 bodies are treated as text. Non-UTF-8 is
     /// passed through unchanged (binary is out of scope for a text gateway).
-    pub fn redact_body(&self, body: Vec<u8>, is_json: bool) -> (Vec<u8>, Vault) {
-        let mut vault = Vault::new();
+    pub fn redact_body(&self, body: Vec<u8>, is_json: bool, session: &str) -> (Vec<u8>, Vault) {
+        let mut vault = Vault::with_context(self.redact_key.clone(), session.to_string());
         if is_json {
             if let Ok(mut v) = serde_json::from_slice::<Value>(&body) {
                 self.mask_json(&mut vault, &mut v);
@@ -131,15 +138,65 @@ fn build_combined(rules: &[CompiledRule]) -> Option<Regex> {
     Regex::new(&format!("(?:{})", branches.join("|"))).ok()
 }
 
-#[derive(Default)]
 pub struct Vault {
     fake_to_orig: HashMap<String, String>,
     orig_to_fake: HashMap<String, String>,
+    key: Vec<u8>,
+    session: String,
+}
+
+impl Default for Vault {
+    fn default() -> Self {
+        Self::with_context(b"go-proxy-dev-key-do-not-use".to_vec(), "gateway-default-v1".to_string())
+    }
 }
 
 impl Vault {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_context(key: Vec<u8>, session: String) -> Self {
+        Self {
+            fake_to_orig: HashMap::new(),
+            orig_to_fake: HashMap::new(),
+            key,
+            session,
+        }
+    }
+
+    fn deterministic_hex(&self, tag: &str, orig: &str) -> String {
+        // HMAC-SHA256(key, "gp-det-v1" || 0 || tag || 0 || session || 0 || orig),
+        // first 8 bytes as 16 lowercase hex chars. Same key+session+orig
+        // always yields the same placeholder, across requests and replicas.
+        let mut key_block = self.key.clone();
+        if key_block.len() > 64 {
+            key_block = Sha256::digest(&key_block).to_vec();
+        }
+        key_block.resize(64, 0);
+        let mut ipad = [0u8; 64];
+        let mut opad = [0u8; 64];
+        for i in 0..64 {
+            ipad[i] = key_block[i] ^ 0x36;
+            opad[i] = key_block[i] ^ 0x5c;
+        }
+        let mut msg = Vec::with_capacity(orig.len() + self.session.len() + 24);
+        msg.extend_from_slice(b"gp-det-v1");
+        msg.push(0);
+        msg.extend_from_slice(tag.as_bytes());
+        msg.push(0);
+        msg.extend_from_slice(self.session.as_bytes());
+        msg.push(0);
+        msg.extend_from_slice(orig.as_bytes());
+        let mut inner = Sha256::new();
+        inner.update(ipad);
+        inner.update(&msg);
+        let inner_hash = inner.finalize();
+        let mut outer = Sha256::new();
+        outer.update(opad);
+        outer.update(inner_hash);
+        let mac = outer.finalize();
+        mac[..8].iter().map(|x| format!("{x:02x}")).collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -150,17 +207,23 @@ impl Vault {
         if let Some(t) = self.orig_to_fake.get(orig) {
             return t.clone();
         }
-        loop {
-            let mut b = [0u8; 8];
-            getrandom::getrandom(&mut b).expect("os rng");
-            let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-            let tok = format!("§{}{}§", tag, hex);
-            if !self.fake_to_orig.contains_key(&tok) {
-                self.fake_to_orig.insert(tok.clone(), orig.to_string());
-                self.orig_to_fake.insert(orig.to_string(), tok.clone());
-                return tok;
+        let hex = self.deterministic_hex(tag, orig);
+        let tok = format!("§{}{}§", tag, hex);
+        // Collision guard: same token for a different original within this
+        // request would corrupt restore; fall back to a counter suffix in
+        // the (astronomically unlikely) event of a clash.
+        if let Some(existing) = self.fake_to_orig.get(&tok) {
+            if existing != orig {
+                let hex2 = self.deterministic_hex(tag, &format!("{orig}#{tag}"));
+                let tok2 = format!("§{}{}§", tag, hex2);
+                self.fake_to_orig.insert(tok2.clone(), orig.to_string());
+                self.orig_to_fake.insert(orig.to_string(), tok2.clone());
+                return tok2;
             }
         }
+        self.fake_to_orig.insert(tok.clone(), orig.to_string());
+        self.orig_to_fake.insert(orig.to_string(), tok.clone());
+        tok
     }
 
     pub fn restore_text(&self, text: &str) -> String {
@@ -268,6 +331,33 @@ mod tests {
     }
 
     #[test]
+    fn cross_request_same_session_stable() {
+        let r = rules();
+        let secret =
+            "§§GS622bd322ec0a6bf7§§";
+        let mut a = Vault::with_context(b"test-key".to_vec(), "sess-1".to_string());
+        let masked_a = r.mask_text(&mut a, secret);
+        let mut b = Vault::with_context(b"test-key".to_vec(), "sess-1".to_string());
+        let masked_b = r.mask_text(&mut b, secret);
+        assert_eq!(masked_a, masked_b, "same key+session must yield same token");
+        assert_eq!(a.restore_text(&masked_a), secret);
+        assert_eq!(b.restore_text(&masked_b), secret);
+    }
+
+    #[test]
+    fn cross_session_different_token() {
+        let r = rules();
+        let secret =
+            "§§GS622bd322ec0a6bf7§§";
+        let mut a = Vault::with_context(b"test-key".to_vec(), "sess-1".to_string());
+        let masked_a = r.mask_text(&mut a, secret);
+        let mut c = Vault::with_context(b"test-key".to_vec(), "sess-2".to_string());
+        let masked_c = r.mask_text(&mut c, secret);
+        assert_ne!(masked_a, masked_c, "different session must yield different token");
+        assert_eq!(c.restore_text(&masked_a), masked_a, "foreign session token must not restore");
+    }
+
+    #[test]
     fn per_request_vault_isolation() {
         let r = rules();
         let secret = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmNop";
@@ -282,7 +372,7 @@ mod tests {
     fn non_json_text_redacted() {
         let r = rules();
         let secret = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmNop";
-        let (body, v) = r.redact_body(format!("plain {secret} text").into_bytes(), false);
+        let (body, v) = r.redact_body(format!("plain {secret} text").into_bytes(), false, "sess-1");
         assert!(!String::from_utf8_lossy(&body).contains(secret));
         assert_eq!(v.restore_text(&String::from_utf8(body).unwrap()), format!("plain {secret} text"));
     }
