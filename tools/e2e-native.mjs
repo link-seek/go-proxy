@@ -135,6 +135,21 @@ async function main() {
     check("deterministic: cross-session token differs", tok(b1) !== "" && tok(b1) !== tok(b3), `${tok(b1)} vs ${tok(b3)}`);
   }
 
+  // 7) data URI: base64 payload must pass through byte-identical; secrets
+  //    elsewhere in the same text are still masked and restored.
+  {
+    const akRun = "AK" + "q7Z9".repeat(6);
+    const payload = `iVBORw0KGgo${`+${akRun}+`.repeat(20)}`;
+    const uri = `data:image/png;base64,${payload}`;
+    const body = JSON.stringify({ messages: [{ role: "user", content: `x ${SECRET} ${uri} y` }] });
+    const r = await post(body);
+    const got = await r.text();
+    const sent = lastBody.toString("utf8");
+    check("data URI: payload byte-identical upstream", sent.includes(payload), sent.slice(0, 120));
+    check("data URI: outside secret still masked", !sent.includes(SECRET));
+    check("data URI: secret restored to client", got.includes(SECRET));
+  }
+
   proc.kill("SIGTERM");
   upstream.close();
   for (const x of results) console.log(`${x.ok ? "PASS" : "FAIL"}  ${x.name}${x.ok ? "" : "  -> " + x.extra}`);
