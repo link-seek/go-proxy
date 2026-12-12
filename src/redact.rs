@@ -268,23 +268,33 @@ impl Vault {
         if let Some(t) = self.orig_to_fake.get(orig) {
             return t.clone();
         }
-        let hex = self.deterministic_hex(tag, orig);
-        let tok = format!("§{}{}§", tag, hex);
-        // Collision guard: same token for a different original within this
-        // request would corrupt restore; fall back to a counter suffix in
-        // the (astronomically unlikely) event of a clash.
-        if let Some(existing) = self.fake_to_orig.get(&tok) {
-            if existing != orig {
-                let hex2 = self.deterministic_hex(tag, &format!("{orig}#{tag}"));
-                let tok2 = format!("§{}{}§", tag, hex2);
-                self.fake_to_orig.insert(tok2.clone(), orig.to_string());
-                self.orig_to_fake.insert(orig.to_string(), tok2.clone());
-                return tok2;
+        // Deterministic candidates: ctr=0 is the plain original, ctr=1 is
+        // "{orig}#{tag}", ctr>=2 is "{orig}#{tag}#{ctr}". Loop until the
+        // token is unused (or already ours) so a collision can never
+        // overwrite another original's restore mapping.
+        let mut ctr: u64 = 0;
+        loop {
+            let cand = if ctr == 0 {
+                orig.to_string()
+            } else if ctr == 1 {
+                format!("{orig}#{tag}")
+            } else {
+                format!("{orig}#{tag}#{ctr}")
+            };
+            let tok = format!("§{}{}§", tag, self.deterministic_hex(tag, &cand));
+            match self.fake_to_orig.get(&tok) {
+                None => {
+                    self.fake_to_orig.insert(tok.clone(), orig.to_string());
+                    self.orig_to_fake.insert(orig.to_string(), tok.clone());
+                    return tok;
+                }
+                Some(existing) if existing == orig => {
+                    self.orig_to_fake.insert(orig.to_string(), tok.clone());
+                    return tok;
+                }
+                Some(_) => ctr += 1,
             }
         }
-        self.fake_to_orig.insert(tok.clone(), orig.to_string());
-        self.orig_to_fake.insert(orig.to_string(), tok.clone());
-        tok
     }
 
     pub fn restore_text(&self, text: &str) -> String {
@@ -503,5 +513,75 @@ mod tests {
         let mut v2 = Vault::new();
         let blob = format!("x{key}y"); // embedded in a longer alnum run
         assert_eq!(r.mask_text(&mut v2, &blob), blob, "alnum run must not be masked");
+    }
+    // ---- P2: collision retry must loop until a free token is found ----
+    // token() is private; these tests live in a child module and may seed
+    // Vault::fake_to_orig directly (Vault fields are redact-private).
+    // Seeded candidates cover every plausible ctr-loop shape:
+    //   primary "{orig}", legacy retry "{orig}#{tag}",
+    //   "{orig}#{tag}#{ctr}" and "{orig}#{ctr}" for ctr in 0..4.
+    // A real 64-bit collision cannot be brute-forced in a test, so seeding
+    // is the only deterministic way to reach the second-collision branch.
+    // (Formula cross-checked in Python: HMAC-SHA256(key,
+    // "gp-det-v1\0{tag}\0{session}\0{orig}"), first 8 bytes hex.)
+
+    fn seed_collisions(v: &mut Vault, tag: &str, orig_b: &str) -> Vec<String> {
+        let mut candidates = vec![orig_b.to_string(), format!("{orig_b}#{tag}")];
+        for ctr in 0..4 {
+            candidates.push(format!("{orig_b}#{tag}#{ctr}"));
+            candidates.push(format!("{orig_b}#{ctr}"));
+        }
+        let mut seeded = Vec::new();
+        for (i, cand) in candidates.iter().enumerate() {
+            let tok = format!("§{}{}§", tag, v.deterministic_hex(tag, cand));
+            assert!(seeded.iter().all(|t| t != &tok), "seed tokens must be distinct");
+            v.fake_to_orig.insert(tok.clone(), format!("collision-seed-{i}"));
+            seeded.push(tok);
+        }
+        seeded
+    }
+
+    #[test]
+    fn token_double_collision_retries_until_free() {
+        // Pre-fix (single retry "{orig}#{tag}"): the retry token is also
+        // seeded, so token() overwrites collision-seed-1's mapping and
+        // restore of that seed breaks -> RED. Post-fix (ctr loop): returns
+        // the first unseeded candidate, all seeds intact -> GREEN.
+        let mut v = Vault::with_context(b"test-key".to_vec(), "sess-collision".to_string());
+        let (tag, orig_b) = ("SK", "collision-original-b");
+        let seeded = seed_collisions(&mut v, tag, orig_b);
+
+        let got = v.token(tag, orig_b);
+        assert_eq!(v.restore_text(&got), orig_b, "P2: token must restore to its own original");
+        for (i, tok) in seeded.iter().enumerate() {
+            let expected = format!("collision-seed-{i}");
+            assert_eq!(
+                v.fake_to_orig.get(tok).map(|s| s.as_str()),
+                Some(expected.as_str()),
+                "P2: retry must not overwrite seed {i} ({tok}); restore would corrupt it"
+            );
+            assert_eq!(v.restore_text(tok), expected);
+        }
+        // Retry is stable within the vault: same original reuses its token.
+        assert_eq!(v.token(tag, orig_b), got);
+    }
+
+    #[test]
+    fn token_single_collision_preserves_seed() {
+        // Regression pin (green before and after): exactly one collision.
+        // Does not pin the exact fallback token, so any ctr-loop shape
+        // ("{orig}#{tag}", "{orig}#{tag}#0", "{orig}#1", ...) passes.
+        let mut v = Vault::with_context(b"test-key".to_vec(), "sess-collision".to_string());
+        let (tag, orig_b) = ("SK", "collision-original-b-single");
+        let primary = format!("§{}{}§", tag, v.deterministic_hex(tag, orig_b));
+        v.fake_to_orig.insert(primary.clone(), "collision-seed-single".to_string());
+
+        let got = v.token(tag, orig_b);
+        assert_ne!(got, primary);
+        assert_eq!(v.restore_text(&got), orig_b);
+        assert_eq!(
+            v.fake_to_orig.get(&primary).map(|s| s.as_str()),
+            Some("collision-seed-single")
+        );
     }
 }

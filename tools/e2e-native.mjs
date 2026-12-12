@@ -10,6 +10,7 @@ const PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\n
 let lastBody = Buffer.alloc(0);
 let lastHeaders = {};
 const bodies = []; // every upstream body, in arrival order
+const upstreamHeaders = []; // upstream headers, same order as bodies
 const upstream = http.createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -18,6 +19,7 @@ const upstream = http.createServer((req, res) => {
     lastBody = body;
     lastHeaders = req.headers;
     bodies.push(body);
+    upstreamHeaders.push(req.headers);
     if (req.headers["x-mock-unknown"] === "1") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ echo: "§SKdeadbeefdeadbeef§" }));
@@ -50,6 +52,9 @@ async function main() {
       UPSTREAM_BASE: `http://127.0.0.1:${UP}/v1`,
       RULES_FILE: "rules.tsv",
       SESSION_HEADER: "x-opencode-session",
+      // P0: binary must fail closed without REDACT_KEY; pin a test key so
+      // this e2e stays green after the fix (assertions are key-agnostic).
+      REDACT_KEY: "e2e-redact-key",
       MAX_BODY_BYTES: "20971520",
     },
     stdio: ["ignore", "inherit", "inherit"],
@@ -153,7 +158,85 @@ async function main() {
     check("data URI: secret restored to client", got.includes(SECRET));
   }
 
-  proc.kill("SIGTERM");
+  // 8) P1: no session header anywhere -> shared gateway-default-v1 tweak.
+  //    Policy pinned (no rejection): two headerless requests carrying the
+  //    same secret get the identical placeholder, and the upstream sees
+  //    x-opencode-session=gateway-default-v1. Green before and after;
+  //    a future warn/counter on this branch must not change it.
+  {
+    const mkNoSession = () =>
+      fetch(`${base}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: `nosess ${SECRET} end` }] }),
+      });
+    const before = bodies.length;
+    await (await mkNoSession()).text();
+    await (await mkNoSession()).text();
+    const b1 = bodies[before]?.toString("utf8") || "";
+    const b2 = bodies[before + 1]?.toString("utf8") || "";
+    const tok = (t) => t.match(/§[A-Z]{2}[0-9a-f]{16}§/)?.[0] || "";
+    check("P1 default session: headerless requests share placeholder", tok(b1) !== "" && tok(b1) === tok(b2), `${tok(b1)} vs ${tok(b2)}`);
+    check(
+      "P1 default session: upstream header is gateway-default-v1",
+      upstreamHeaders[before]?.["x-opencode-session"] === "gateway-default-v1",
+      String(upstreamHeaders[before]?.["x-opencode-session"]),
+    );
+  }
+
+  await new Promise((resolve) => {
+    const t = setTimeout(resolve, 3000);
+    proc.once("exit", () => {
+      clearTimeout(t);
+      resolve();
+    });
+    proc.kill("SIGTERM");
+  });
+
+  // 9) P0 fail-closed: REDACT_KEY unset/empty must refuse to start (never
+  //    the built-in dev key); a set key starts normally. The first three
+  //    checks are RED before the config fix (binary stays up) and GREEN
+  //    after it (process exits non-zero naming REDACT_KEY). The last
+  //    check is green both ways and guards against over-blocking.
+  {
+    const tryStart = (redactKey) =>
+      new Promise((resolve) => {
+        const env = {
+          ...process.env,
+          LISTEN: `127.0.0.1:${GW}`,
+          UPSTREAM_BASE: `http://127.0.0.1:${UP}/v1`,
+          RULES_FILE: "rules.tsv",
+          SESSION_HEADER: "x-opencode-session",
+        };
+        if (redactKey === null) delete env.REDACT_KEY;
+        else env.REDACT_KEY = redactKey;
+        const p = spawn("target/release/go-proxy", [], { env, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        p.stdout.on("data", (d) => (out += d));
+        p.stderr.on("data", (d) => (out += d));
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          p.kill("SIGKILL");
+          p.once("exit", () => resolve({ exited: false, code: null, output: out }));
+        }, 3000);
+        p.on("exit", (code) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ exited: true, code, output: out });
+        });
+      });
+    const missing = await tryStart(null);
+    check("P0 fail-closed: REDACT_KEY unset refuses to start", missing.exited && missing.code !== 0, `exited=${missing.exited} code=${missing.code} out=${missing.output.slice(0, 120)}`);
+    check("P0 fail-closed: unset output names REDACT_KEY", missing.output.includes("REDACT_KEY"), missing.output.slice(0, 160));
+    const empty = await tryStart("");
+    check("P0 fail-closed: REDACT_KEY empty refuses to start", empty.exited && empty.code !== 0, `exited=${empty.exited} code=${empty.code} out=${empty.output.slice(0, 120)}`);
+    const started = await tryStart("e2e-redact-key");
+    check("P0: REDACT_KEY set starts normally", !started.exited, `exited=${started.exited} code=${started.code} out=${started.output.slice(0, 120)}`);
+  }
+
   upstream.close();
   for (const x of results) console.log(`${x.ok ? "PASS" : "FAIL"}  ${x.name}${x.ok ? "" : "  -> " + x.extra}`);
   const failed = results.filter((x) => !x.ok).length;

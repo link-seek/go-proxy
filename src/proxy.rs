@@ -105,6 +105,18 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
         state.config.session_header.as_deref(),
         &state.config.default_session,
     );
+    {
+        let has_session = state
+            .config
+            .session_header
+            .as_deref()
+            .map(|n| headers.contains_key(n))
+            .unwrap_or(false)
+            || headers.contains_key("x-session-id");
+        if !has_session {
+            tracing::warn!(session = %session, "headerless request: using shared default session tweak");
+        }
+    }
     let rules = Arc::clone(&state.rules);
     let input = body_bytes;
     let (body_out, vault) = match tokio::task::spawn_blocking(move || rules.redact_body(input, is_json, &session)).await {

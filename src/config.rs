@@ -40,8 +40,79 @@ impl Config {
             default_session: env::var("GATEWAY_DEFAULT_SESSION")
                 .unwrap_or_else(|_| "gateway-default-v1".into()),
             redact_key: env::var("REDACT_KEY")
-                .map(|s| s.into_bytes())
-                .unwrap_or_else(|_| b"go-proxy-dev-key-do-not-use".to_vec()),
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .filter(|s| s.as_str() != "go-proxy-dev-key-do-not-use")
+                .expect("REDACT_KEY is required: set a non-empty, non-dev redact key (refusing to start with the built-in dev key)")
+                .into_bytes(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+        if let Some(s) = payload.downcast_ref::<String>() {
+            s.clone()
+        } else if let Some(s) = payload.downcast_ref::<&str>() {
+            (*s).to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    /// P0: REDACT_KEY unset/empty must fail closed (refuse startup), never
+    /// silently fall back to the built-in dev key. Expected fix keeps the
+    /// `Config::from_env() -> Self` signature and panics/expects inside it
+    /// (main.rs calls it before serving), with a message naming REDACT_KEY.
+    ///
+    /// Deliberately ONE test for all env cases: env vars are process-global
+    /// and Rust tests run in parallel, so split cases would race each other.
+    #[test]
+    fn redact_key_missing_or_empty_fails_closed() {
+        let saved = env::var("REDACT_KEY").ok();
+        let restore = |saved: &Option<String>| match saved {
+            Some(v) => env::set_var("REDACT_KEY", v),
+            None => env::remove_var("REDACT_KEY"),
+        };
+
+        // 1) unset -> must panic (pre-fix: returns dev key, so this is RED)
+        env::remove_var("REDACT_KEY");
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            let _ = Config::from_env();
+        }));
+        match r {
+            Ok(()) => panic!("P0: REDACT_KEY unset must refuse startup, not use dev key"),
+            Err(p) => assert!(
+                panic_message(&*p).contains("REDACT_KEY"),
+                "P0: unset panic must name REDACT_KEY, got: {}",
+                panic_message(&*p)
+            ),
+        }
+
+        // 2) empty -> must panic (pre-fix: empty key accepted, so RED)
+        env::set_var("REDACT_KEY", "");
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            let _ = Config::from_env();
+        }));
+        match r {
+            Ok(()) => panic!("P0: REDACT_KEY=\"\" must refuse startup"),
+            Err(p) => assert!(
+                panic_message(&*p).contains("REDACT_KEY"),
+                "P0: empty panic must name REDACT_KEY, got: {}",
+                panic_message(&*p)
+            ),
+        }
+
+        // 3) present key loads verbatim (green before and after the fix)
+        env::set_var("REDACT_KEY", "test-only-real-redact-key-0123456789");
+        let cfg = Config::from_env();
+        assert_eq!(cfg.redact_key, b"test-only-real-redact-key-0123456789".to_vec());
+        assert_ne!(cfg.redact_key, b"go-proxy-dev-key-do-not-use".to_vec());
+
+        restore(&saved);
     }
 }

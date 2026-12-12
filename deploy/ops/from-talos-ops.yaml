@@ -26,6 +26,7 @@ spec:
         - {name: PORT, value: "14002"}
         - {name: UPSTREAM_BASE, value: "https://opencode.ai/zen/go/v1"}
         - {name: SESSION_HEADER, value: x-opencode-session}
+        - {name: REDACT_KEY, valueFrom: {secretKeyRef: {name: go-proxy-redact, key: REDACT_KEY}}}
         - {name: MAX_BODY_BYTES, value: "20971520"}
         readinessProbe: {httpGet: {path: /health/liveliness, port: 14002}, initialDelaySeconds: 5, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3}
         livenessProbe: {httpGet: {path: /health/liveliness, port: 14002}, initialDelaySeconds: 10, periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 3}
@@ -67,6 +68,7 @@ spec:
         - {name: PORT, value: "14003"}
         - {name: UPSTREAM_BASE, value: "https://amr-link.open-design.ai/v1"}
         - {name: SESSION_HEADER, value: x-opencode-session}
+        - {name: REDACT_KEY, valueFrom: {secretKeyRef: {name: go-proxy-redact, key: REDACT_KEY}}}
         - {name: MAX_BODY_BYTES, value: "20971520"}
         readinessProbe: {httpGet: {path: /health/liveliness, port: 14003}, initialDelaySeconds: 5, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3}
         livenessProbe: {httpGet: {path: /health/liveliness, port: 14003}, initialDelaySeconds: 10, periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 3}
