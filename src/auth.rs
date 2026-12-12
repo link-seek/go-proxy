@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(up.get("x-opencode-session").unwrap(), "abc");
     }
 
-    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
             h.insert(*k, v.parse().unwrap());
