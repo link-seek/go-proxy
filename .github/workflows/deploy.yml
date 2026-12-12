@@ -1,9 +1,8 @@
 name: deploy
 on:
-  push:
-    branches: [main]
-    paths:
-      - "deploy/**"
+  # 不再由 push 触发：build.yml 是 manifests:latest 的唯一发布者
+  # （含 digest pin 回写）。deploy/**-only 的变更请手动 dispatch 本工作流，
+  # 或同时改动了 src/** 时由 build 一并发布——避免两个 publisher 抢同一 tag。
   workflow_dispatch:
 permissions: {contents: read}
 concurrency: {group: publish, cancel-in-progress: false}
