@@ -58,6 +58,7 @@ spec:
             - {name: RULES_FILE, value: "/app/rules.tsv"}
             - {name: RULES_URL, value: "https://pub-d34014c070294990b0822c30aeca4dea.r2.dev/rules.json"}
             - {name: SESSION_HEADER, value: x-opencode-session}
+            - {name: REDACT_KEY, valueFrom: {secretKeyRef: {name: go-proxy-redact, key: REDACT_KEY}}}
             - {name: MAX_BODY_BYTES, value: "20971520"}
           readinessProbe:
             httpGet: {path: /health/liveliness, port: 14002}
