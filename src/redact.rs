@@ -60,9 +60,17 @@ impl Rules {
     pub fn mask_text(&self, vault: &mut Vault, text: &str) -> String {
         let combined = self.combined.read().unwrap().clone();
         let rules = self.rules.read().unwrap().clone();
+        // The base64 payload of a `data:` URI is opaque binary. Replacing a
+        // substring inside it makes the URI undecodable, and upstream rejects
+        // the whole request (e.g. "invalid base64 in data URI"). Skip masks
+        // that overlap such a payload; the rest of the text is still masked.
+        let data_uris = base64_data_uri_spans(text);
         let mut out = String::with_capacity(text.len());
         let mut last = 0usize;
         for m in combined.find_iter(text) {
+            if data_uris.iter().any(|&(s, e)| m.start() < e && m.end() > s) {
+                continue;
+            }
             let orig = &text[m.start()..m.end()];
             out.push_str(&text[last..m.start()]);
             let tag = rules
@@ -80,6 +88,9 @@ impl Rules {
     pub fn mask_json(&self, vault: &mut Vault, v: &mut Value) {
         match v {
             Value::String(s) => {
+                if is_base64_data_uri(s) {
+                    return;
+                }
                 let t = s.clone();
                 *s = self.mask_text(vault, &t);
             }
@@ -108,6 +119,56 @@ impl Rules {
         }
         (body, vault)
     }
+}
+
+/// True when the whole string is a base64 `data:` URI.
+fn is_base64_data_uri(s: &str) -> bool {
+    let t = s.trim_start();
+    let b = t.as_bytes();
+    if b.len() < 5 || !b[..5].eq_ignore_ascii_case(b"data:") {
+        return false;
+    }
+    let head = &b[..b.len().min(512)];
+    head.windows(8).any(|w| w.eq_ignore_ascii_case(b";base64,"))
+}
+
+/// Byte ranges of the base64 payloads inside `data:` URIs (`data:...;base64,<payload>`).
+fn base64_data_uri_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut i = 0usize;
+    while i + 5 <= b.len() {
+        if !b[i..i + 5].eq_ignore_ascii_case(b"data:") {
+            i += 1;
+            continue;
+        }
+        // Mediatype/params sit between `data:` and `;base64,` and are short;
+        // only scan a bounded window to keep the fast path cheap.
+        let lim = (i + 512).min(b.len());
+        let mut j = i + 5;
+        let mut payload_start = None;
+        while j + 8 <= lim {
+            if b[j..j + 8].eq_ignore_ascii_case(b";base64,") {
+                payload_start = Some(j + 8);
+                break;
+            }
+            j += 1;
+        }
+        let Some(p0) = payload_start else {
+            i += 5;
+            continue;
+        };
+        let mut p = p0;
+        while p < b.len()
+            && (b[p].is_ascii_alphanumeric()
+                || matches!(b[p], b'+' | b'/' | b'=' | b'-' | b'_'))
+        {
+            p += 1;
+        }
+        spans.push((p0, p));
+        i = p.max(i + 5);
+    }
+    spans
 }
 
 fn compile_rules(text: &str) -> Vec<CompiledRule> {
@@ -373,5 +434,74 @@ mod tests {
         let (body, v) = r.redact_body(format!("plain {secret} text").into_bytes(), false, "sess-1");
         assert!(!String::from_utf8_lossy(&body).contains(secret));
         assert_eq!(v.restore_text(&String::from_utf8(body).unwrap()), format!("plain {secret} text"));
+    }
+
+    #[test]
+    fn base64_data_uri_is_passed_through() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        // `+...+/` keeps the run token-delimited even after `\b` tightening,
+        // so this fails if the data-URI guard regresses.
+        let ak_run = format!("AK{}", "q7Z9".repeat(6));
+        let payload = format!("iVBORw0KGgo{}", format!("+{ak_run}+").repeat(20));
+        let uri = format!("data:image/png;base64,{payload}");
+        let mut value = serde_json::json!({
+            "input": [{"content": [
+                {"type": "input_text", "text": "describe"},
+                {"type": "input_image", "image_url": uri},
+            ]}]
+        });
+        let mut vault = Vault::new();
+        r.mask_json(&mut vault, &mut value);
+        assert_eq!(
+            value["input"][0]["content"][1]["image_url"].as_str().unwrap(),
+            uri.as_str()
+        );
+        assert!(vault.is_empty(), "nothing inside a data URI may be vaulted");
+    }
+
+    #[test]
+    fn data_uri_inside_text_keeps_payload_but_masks_outside() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        let secret = format!("sk-{}", "Q7z".repeat(10));
+        let ak_run = format!("SK{}", "a1B2".repeat(6));
+        let payload = format!("iVBORw0KGgo{}", format!("+{ak_run}+").repeat(8));
+        let uri = format!("data:image/jpeg;base64,{payload}");
+        let text = format!("before {secret} {uri} after {secret}");
+        let (body, vault) = r.redact_body(text.clone().into_bytes(), false, "sess-data-uri");
+        let out = String::from_utf8(body).unwrap();
+        assert!(out.contains(&payload), "base64 payload must survive untouched");
+        assert!(!out.contains(&secret), "secret outside the URI must still be masked");
+        assert_eq!(vault.restore_text(&out), text);
+    }
+
+    #[test]
+    fn data_uri_in_tool_arguments_is_passed_through() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        let ak_run = format!("AK{}", "z9Y8".repeat(5));
+        let payload = format!("AAAABBBB{}", format!("+{ak_run}+").repeat(4));
+        let uri = format!("data:image/png;base64,{payload}");
+        let args = serde_json::json!({"command": format!("cat {uri}")}).to_string();
+        let mut value = serde_json::json!({
+            "messages": [{"role": "assistant", "tool_calls": [{"function": {"name": "shell", "arguments": args}}]}]
+        });
+        let mut vault = Vault::new();
+        r.mask_json(&mut vault, &mut value);
+        let got = value["messages"][0]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap();
+        assert!(got.contains(&payload));
+        assert!(vault.is_empty());
+    }
+
+    #[test]
+    fn hw_rule_needs_token_boundaries() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        let key = format!("AK{}", "Q7z9".repeat(5)); // 22 chars: AK + 20
+        let mut v = Vault::new();
+        let masked = r.mask_text(&mut v, &format!("id={key};"));
+        assert!(!masked.contains(&key), "standalone key must be masked");
+        let mut v2 = Vault::new();
+        let blob = format!("x{key}y"); // embedded in a longer alnum run
+        assert_eq!(r.mask_text(&mut v2, &blob), blob, "alnum run must not be masked");
     }
 }

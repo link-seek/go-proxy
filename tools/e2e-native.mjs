@@ -8,6 +8,7 @@ const SECRET = "sk-Q1w2E3r4T5y6U7i8O9p0AsDfGhJkLmNop";
 const PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----";
 
 let lastBody = Buffer.alloc(0);
+let lastHeaders = {};
 const bodies = []; // every upstream body, in arrival order
 const upstream = http.createServer((req, res) => {
   const chunks = [];
@@ -15,6 +16,7 @@ const upstream = http.createServer((req, res) => {
   req.on("end", () => {
     const body = Buffer.concat(chunks);
     lastBody = body;
+    lastHeaders = req.headers;
     bodies.push(body);
     if (req.headers["x-mock-unknown"] === "1") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -64,7 +66,7 @@ async function main() {
   const post = (body, headers = {}) =>
     fetch(`${base}/v1/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-opencode-session": "sess-e2e", ...headers },
+      headers: { "content-type": "application/json", "accept-encoding": "gzip, deflate", "x-opencode-session": "sess-e2e", ...headers },
       body,
     });
 
@@ -75,6 +77,7 @@ async function main() {
     const got = await r.text();
     check("HTTP: upstream no secret", !lastBody.toString().includes(SECRET), lastBody.toString().slice(0, 80));
     check("HTTP: client restored", got.includes(SECRET), got.slice(0, 80));
+    check("HTTP: accept-encoding stripped", !("accept-encoding" in lastHeaders), String(lastHeaders["accept-encoding"] ?? ""));
   }
 
   // 2) SSE
@@ -133,6 +136,21 @@ async function main() {
     const tok = (t) => t.match(/§[A-Z]{2}[0-9a-f]{16}§/)?.[0] || "";
     check("deterministic: same session byte-identical", b1 !== "" && b1 === b2);
     check("deterministic: cross-session token differs", tok(b1) !== "" && tok(b1) !== tok(b3), `${tok(b1)} vs ${tok(b3)}`);
+  }
+
+  // 7) data URI: base64 payload must pass through byte-identical; secrets
+  //    elsewhere in the same text are still masked and restored.
+  {
+    const akRun = "AK" + "q7Z9".repeat(6);
+    const payload = `iVBORw0KGgo${`+${akRun}+`.repeat(20)}`;
+    const uri = `data:image/png;base64,${payload}`;
+    const body = JSON.stringify({ messages: [{ role: "user", content: `x ${SECRET} ${uri} y` }] });
+    const r = await post(body);
+    const got = await r.text();
+    const sent = lastBody.toString("utf8");
+    check("data URI: payload byte-identical upstream", sent.includes(payload), sent.slice(0, 120));
+    check("data URI: outside secret still masked", !sent.includes(SECRET));
+    check("data URI: secret restored to client", got.includes(SECRET));
   }
 
   proc.kill("SIGTERM");
