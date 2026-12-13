@@ -10,9 +10,12 @@ spec:
   template:
     metadata: {labels: {app: opencode-go-policy}}
     spec:
+      # 绕开跨云 kube-dns：edge→cp-01 CoreDNS 链路实测 15-20% 丢包；
+      # 网关只连公网域名，直接走 edge 公网 DNS（1.1.1.1/8.8.8.8 实测 0 失败）。
       hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
+      dnsPolicy: None
       dnsConfig:
+        nameservers: ["1.1.1.1", "8.8.8.8"]
         options:
           - {name: ndots, value: "1"}
       nodeSelector: {kubernetes.io/hostname: talos-ops-edge-01}
@@ -52,9 +55,12 @@ spec:
   template:
     metadata: {labels: {app: opendesign-go-policy}}
     spec:
+      # 绕开跨云 kube-dns：edge→cp-01 CoreDNS 链路实测 15-20% 丢包；
+      # 网关只连公网域名，直接走 edge 公网 DNS（1.1.1.1/8.8.8.8 实测 0 失败）。
       hostNetwork: true
-      dnsPolicy: ClusterFirstWithHostNet
+      dnsPolicy: None
       dnsConfig:
+        nameservers: ["1.1.1.1", "8.8.8.8"]
         options:
           - {name: ndots, value: "1"}
       nodeSelector: {kubernetes.io/hostname: talos-ops-edge-01}
