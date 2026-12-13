@@ -1,5 +1,4 @@
-# A/prod 双跑实例：opendesign（14003）。契约见 talos-ops#3 §8。
-apiVersion: apps/v1
+# A/prod 实例（已切流）：apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: opendesign-go-policy-next
@@ -53,7 +52,6 @@ spec:
             - {name: LISTEN, value: "0.0.0.0:14003"}
             - {name: UPSTREAM_BASE, value: "https://amr-link.open-design.ai/v1"}
             - {name: RULES_FILE, value: "/app/rules.tsv"}
-            - {name: RULES_URL, value: "https://pub-d34014c070294990b0822c30aeca4dea.r2.dev/rules.json"}
             - {name: SESSION_HEADER, value: x-opencode-session}
             - {name: REDACT_KEY, valueFrom: {secretKeyRef: {name: go-proxy-redact, key: REDACT_KEY}}}
             - {name: MAX_BODY_BYTES, value: "20971520"}

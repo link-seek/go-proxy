@@ -5,7 +5,7 @@ AI 上行脱敏网关：原生 Rust 网关（hyper/tokio），一个镜像、多
 
 ## 边界
 
-- 只做：密钥脱敏（12 条规则，单 pass）、确定性占位符 + 精确还原、SSE/非流式透传、规则热更新、会话头注入。
+- 只做：密钥脱敏（规则见 `rules.tsv`，单 pass）、确定性占位符 + 精确还原、SSE/非流式透传、规则热更新、会话头注入。
 - 不做：限流计费、管理 UI、路由分发（交给 Caddy/上游）、语义压缩（历史摘要类归客户端）。
 
 ## 目录
@@ -18,7 +18,7 @@ AI 上行脱敏网关：原生 Rust 网关（hyper/tokio），一个镜像、多
 | `src/sse.rs` | SSE 流式还原（content/tool_calls.arguments 跨片缓冲） |
 | `src/auth.rs` | `resolve_session` 与上游会话头注入 |
 | `src/config.rs` | env 配置（`REDACT_KEY` 必填，见下） |
-| `rules.tsv` | 12 条脱敏规则（构建时 COPY 进镜像，真源在本仓） |
+| `rules.tsv` | 脱敏规则（构建时 COPY 进镜像，唯一真源） |
 | `deploy/ops/` | ops 实例（opencode 14002 / opendesign 14003，gateway ns） |
 | `deploy/prod/` | prod 实例（-next 双跑 Deployment，Service selector 切流） |
 | `tools/e2e-native.mjs` | mock 上游端到端（HTTP/SSE/PEM/确定性/P0 门槛） |
@@ -62,7 +62,7 @@ node tools/e2e-native.mjs     # mock 上游：HTTP/SSE/PEM/未知令牌/确定�
 
 ```text
 push（src/**、Cargo.toml、rules.tsv、Dockerfile）→ build: 多架构构建推 SWR → 回写 digest pin → 发布 manifests artifact
-push（deploy/**）                                  → deploy: 只发布 manifests artifact（不重建镜像）
+push（deploy/**）                                  → deploy: 仅手动 dispatch 时发布 manifests artifact（不重建镜像）
 Flux: OCIRepository(latest) → Kustomization（ops: ./ops，prod: ./prod）→ 滚动
 ```
 

@@ -7,7 +7,6 @@ pub struct Config {
     pub listen: String,
     pub upstream_base: String,
     pub rules_file: PathBuf,
-    pub rules_url: String,
     pub rules_refresh: Duration,
     pub upstream_timeout: Duration,
     pub max_body: usize,
@@ -25,7 +24,6 @@ impl Config {
             upstream_base: env::var("UPSTREAM_BASE")
                 .unwrap_or_else(|_| "https://opencode.ai/zen/go/v1".into()),
             rules_file: PathBuf::from(env::var("RULES_FILE").unwrap_or_else(|_| "/app/rules.tsv".into())),
-            rules_url: env::var("RULES_URL").unwrap_or_default(),
             rules_refresh: Duration::from_secs(
                 env::var("RULES_REFRESH_SEC").ok().and_then(|v| v.parse().ok()).unwrap_or(60),
             ),
