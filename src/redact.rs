@@ -605,4 +605,76 @@ mod tests {
             assert_eq!(v.restore_text(&masked), s, "roundtrip failed: {s}");
         }
     }
+
+    fn chat_body_with_arguments(arguments: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "messages": [{
+                "role": "assistant",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "shell", "arguments": arguments}
+                }]
+            }]
+        }))
+        .expect("serialize body")
+    }
+
+    fn forwarded_arguments(masked_body: &[u8]) -> String {
+        let v: Value = serde_json::from_slice(masked_body).expect("outer body must stay JSON");
+        v["messages"][0]["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .expect("arguments must stay a string")
+            .to_string()
+    }
+
+    #[test]
+    fn tool_call_arguments_stay_valid_json_after_masking() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        // 2026-12-13 incident shape: a shell command with a quoted env assignment.
+        // The command lives inside the `arguments` JSON string, so its quotes are
+        // escaped as `\"`; a rule that swallows the escape backslash makes the
+        // whole `arguments` string invalid JSON and upstream rejects the request.
+        let command = "python3 - <<'PY'\nsamples = [\n    \"CLOUDFLARE_API_TOKEN=zxcvbnm123456789qwer\",\n]\nPY";
+        let arguments = serde_json::json!({"command": command}).to_string();
+        let (masked, _vault) = r.redact_body(chat_body_with_arguments(&arguments), true, "sess-1");
+        let forwarded = forwarded_arguments(&masked);
+        serde_json::from_str::<Value>(&forwarded)
+            .expect("tool_call arguments must remain valid JSON after masking");
+        assert!(!forwarded.contains("zxcvbnm123456789qwer"), "secret value not masked");
+        assert!(forwarded.contains('\u{00a7}'), "expected a placeholder token");
+    }
+
+    #[test]
+    fn every_rule_sample_keeps_tool_arguments_json_valid() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        let samples = [
+            "tskey-auth-k1A2b3C4d5E6f7G8h9",
+            "tskls-k1A2b3C4d5E6",
+            "github_pat_11ABCDEFG0aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+            "LTAI5tAbCdEfGh123456",
+            "hf_AbCdEfGhIjKlMnOpQrStUvWx",
+            "oc_sk_9e1b2d3f4a5b6c7d8e9f0a1b2c3d4e5f6",
+            "CLOUDFLARE_API_TOKEN=zxcvbnm123456789qwer",
+        ];
+        for s in samples {
+            // Quoted inside a shell command: in `arguments` the surrounding quotes
+            // are escaped, which is where the old EN rule ate the backslash.
+            let arguments = serde_json::json!({"command": format!("echo \"{s}\"")}).to_string();
+            let (masked, _vault) = r.redact_body(chat_body_with_arguments(&arguments), true, "sess-1");
+            let forwarded = forwarded_arguments(&masked);
+            serde_json::from_str::<Value>(&forwarded)
+                .unwrap_or_else(|e| panic!("arguments JSON broken by sample {s}: {e}"));
+        }
+    }
+
+    #[test]
+    fn env_rule_does_not_consume_escaped_quote() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        let mut v = Vault::new();
+        let args = r#"{"command":"echo \"CLOUDFLARE_API_TOKEN=zxcvbnm123456789qwer\""}"#;
+        let masked = r.mask_text(&mut v, args);
+        assert!(serde_json::from_str::<Value>(&masked).is_ok(), "masked args: {masked}");
+    }
+
 }

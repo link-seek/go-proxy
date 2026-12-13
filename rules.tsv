@@ -15,4 +15,4 @@
 28	AL	\bLTAI[0-9A-Za-z]{12,24}\b
 64	HF	\bhf_[A-Za-z0-9]{20,}\b
 72	OC	\boc_sk_[A-Za-z0-9_-]{16,}\b
-200	EN	\b[A-Z][A-Z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET|TOKEN|PASSWORD)=[^\s"']{12,}
+200	EN	\b[A-Z][A-Z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET|TOKEN|PASSWORD)=[^\s"'\\]{12,}
