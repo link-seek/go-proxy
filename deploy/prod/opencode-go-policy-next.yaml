@@ -1,4 +1,5 @@
-# A/prod 实例（已切流）：# Service selector 已指向本 -next Deployment（切流完成）。
+# A/prod 实例（已切流）：opencode（14002）。契约见 talos-ops#3 §8。
+# Service selector 已指向本 -next Deployment（切流完成）。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
