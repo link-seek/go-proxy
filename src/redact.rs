@@ -584,4 +584,25 @@ mod tests {
             Some("collision-seed-single")
         );
     }
+
+    #[test]
+    fn unified_rules_mask_new_credential_shapes() {
+        let r = Rules::from_text(include_str!("../rules.tsv"));
+        let samples = [
+            "tskey-auth-k1A2b3C4d5E6f7G8h9",
+            "tskls-k1A2b3C4d5E6",
+            "github_pat_11ABCDEFG0aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789",
+            "LTAI5tAbCdEfGh123456",
+            "hf_AbCdEfGhIjKlMnOpQrStUvWx",
+            "oc_sk_9e1b2d3f4a5b6c7d8e9f0a1b2c3d4e5f6",
+            "CLOUDFLARE_API_TOKEN=zxcvbnm123456789qwer",
+        ];
+        for s in samples {
+            let mut v = Vault::new();
+            let masked = r.mask_text(&mut v, s);
+            assert!(!masked.contains(s), "not masked: {s} -> {masked}");
+            assert!(masked.contains('\u{00a7}'), "no placeholder: {s} -> {masked}");
+            assert_eq!(v.restore_text(&masked), s, "roundtrip failed: {s}");
+        }
+    }
 }
