@@ -1,5 +1,4 @@
-# A/prod 双跑实例：opendesign（14003）。契约见 talos-ops#3 §8。
-apiVersion: apps/v1
+# A/prod 实例（已切流）：apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: opendesign-go-policy-next

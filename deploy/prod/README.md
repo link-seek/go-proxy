@@ -3,28 +3,22 @@
 约束（talos-ops#3 §8）：
 
 - Service 名 `opencode-go-policy` / `opendesign-go-policy`、namespace `gateway`、端口 14002/14003 不变。
-- 先双跑（`-next` Deployment）再切 Service selector；禁止同名原地替换。
+- 禁止同名原地替换；切流通过改 `service.yaml` selector 完成。
 
-## 当前状态：双跑清单（未切流）
+## 当前状态：已切流
 
 | 对象 | 说明 |
 |---|---|
-| `opencode-go-policy-next` | 镜像 `go-proxy@sha256:dba8221…`，2 副本，独占出口节点 `talos-nh6-3nd` |
+| `opencode-go-policy-next` | 2 副本跨架构调度（arm64+amd64，topologySpread），镜像 digest 由 build 流水线回写（以清单 image 行为准，本文不写死） |
 | `opendesign-go-policy-next` | 同上，端口 14003 |
-| `service.yaml` | 契约占位，selector 仍指旧 label（**切流前不改**） |
+| `service.yaml` | selector 已指向 `-next` Deployment（旧 Deployment 由 talos-prod 旧根停管） |
 
-旧 Deployment（`opencode-go-policy` / `opendesign-go-policy`，镜像 `opencode-go-policy@sha256:60d9d19…`）
-仍由 talos-prod 旧根管理；新清单只新增对象，不碰旧对象。
+双跑期的两个 Deployment 已由 `-next` 取代服务流量；旧根（talos-prod）不再是本目录的发布路径，
+本目录经 go-proxy 仓的 manifests artifact 由 Flux 对账（见根 README 发布链）。
 
-## 切流步骤（单独 PR）
+## 运维要点
 
-1. 确认 `-next` 两副本 Available，`/health/liveliness` 正常（verify-breakglass 已覆盖 14002/14003）
-2. 改 `service.yaml` 两个 selector：`app: opencode-go-policy` → `app: opencode-go-policy-next`
-3. 观察 3 个消费者（xieyucheng / yingxin / cognee-trial）模型请求 + 网关错误率 ≥2 个 interval
-4. 旧 Deployment 置零/删除（旧根侧同步停管），保留 24h 回滚窗口（切回 selector 即可）
-
-## 注意
-
-- `RULES_FILE` 必须指 `/app/rules.tsv`（镜像内自带）；go-proxy 启动读不到规则文件会 panic。
-- `RULES_URL` 保留为参考信息，运行时以文件为准。
-- 节点绑定沿用现网 `talos-nh6-3nd`；换节点需同时改两个 Deployment 的 nodeSelector。
+- 镜像 digest 统一由 build workflow 的 pin 步骤回写（`deploy/*/*.yaml`），不要在本文件里维护副本。
+- 调度无 nodeSelector：靠 tolerations + arch topologySpread；换节点/换架构时看各 `-next.yaml` 的 affinity 与 spread 约束。
+- `RULES_FILE` 读不到会 panic 拒启；规则热更新只重读该文件，不拉远端 URL。
+- 回滚 = revert pin 提交 / 换回旧 digest 后由 Flux 对账。

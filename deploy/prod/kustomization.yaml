@@ -1,7 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# prod（A）双跑清单：先起 -next Deployment，Service 暂不切 selector。
-# 切流 PR 只改 service.yaml 的 selector，再删旧 Deployment。
+# prod（A）清单：-next 双副本已切流（Service selector 指向 -next）。
 resources:
   - opencode-go-policy-next.yaml
   - opendesign-go-policy-next.yaml

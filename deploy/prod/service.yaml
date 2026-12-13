@@ -1,6 +1,5 @@
 # 迁移不变量：Service 名 / namespace / 端口保持不变。
-# 双跑期 selector 仍指旧 label（app: xxx）；切流 PR 只改这里两个 selector，
-# 验证 14002/14003 健康后再删旧 Deployment（禁同名原地替换）。
+# 切流完成：selector 指向 -next 双副本 Deployment（见 deploy/prod/README.md）。
 apiVersion: v1
 kind: Service
 metadata:

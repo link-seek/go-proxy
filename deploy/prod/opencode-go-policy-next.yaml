@@ -1,6 +1,4 @@
-# A/prod 双跑实例：opencode（14002）。契约见 talos-ops#3 §8。
-# 与线上 opencode-go-policy 同 ns/端口/上游，只换镜像与 Deployment 名；
-# Service selector 仍指向旧 label，切流单独 PR。
+# A/prod 实例（已切流）：# Service selector 已指向本 -next Deployment（切流完成）。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
