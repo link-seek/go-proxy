@@ -10,3 +10,9 @@
 39	GA	AIza[0-9A-Za-z_-]{35}
 160	GS	(?i-u)(?:api[_-]?key|secret|token|password)["']?[ \t]*[=:][ \t]*["'][A-Za-z0-9!@#$%^&*()_+=.~-]{16,128}["']
 300	DB	(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^ \t"']{8,256}
+64	TS	ts(?:key-(?:auth|api)|kls)-[A-Za-z0-9_-]{8,}
+100	GP	github_pat_[A-Za-z0-9_]{20,}
+28	AL	\bLTAI[0-9A-Za-z]{12,24}\b
+64	HF	\bhf_[A-Za-z0-9]{20,}\b
+72	OC	\boc_sk_[A-Za-z0-9_-]{16,}\b
+200	EN	\b[A-Z][A-Z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET|TOKEN|PASSWORD)=[^\s"']{12,}
