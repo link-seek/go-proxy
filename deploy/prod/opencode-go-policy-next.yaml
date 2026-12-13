@@ -54,9 +54,7 @@ spec:
           env:
             - {name: LISTEN, value: "0.0.0.0:14002"}
             - {name: UPSTREAM_BASE, value: "https://opencode.ai/zen/go/v1"}
-            # go-proxy 启动必须能读到 rules 文件；RULES_URL 仅作参考，运行时以文件为准
             - {name: RULES_FILE, value: "/app/rules.tsv"}
-            - {name: RULES_URL, value: "https://pub-d34014c070294990b0822c30aeca4dea.r2.dev/rules.json"}
             - {name: SESSION_HEADER, value: x-opencode-session}
             - {name: REDACT_KEY, valueFrom: {secretKeyRef: {name: go-proxy-redact, key: REDACT_KEY}}}
             - {name: MAX_BODY_BYTES, value: "20971520"}
