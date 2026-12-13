@@ -18,6 +18,33 @@ jobs:
         run: cargo build --release
       - name: e2e (native binary)
         run: node tools/e2e-native.mjs
+      - name: manifests decode (Flux-strict)
+        # 2026-12-13 事故防线：头注释正则曾把 apiVersion 行吞进注释，
+        # YAML 仍能解析、kustomize 也能渲染，但 Flux 解码时报
+        # "failed to decode Kubernetes apiVersion, kind and name"，prod 卡在旧 digest。
+        # 这里按 Flux 的严格度逐文档校验必填字段。
+        run: |
+          set -euo pipefail
+          pip install --quiet pyyaml
+          python3 - <<'PYEOF'
+          import glob, sys, yaml
+          bad = []
+          files = [f for f in glob.glob("deploy/**/*.yaml", recursive=True)]
+          for f in files:
+              for i, doc in enumerate(yaml.safe_load_all(open(f, encoding="utf-8"))):
+                  if doc is None:
+                      continue
+                  if doc.get("kind") == "Kustomization":
+                      continue  # kustomize 配置文件本身不是 K8s 对象
+                  missing = [k for k in ("apiVersion", "kind") if not doc.get(k)]
+                  name = (doc.get("metadata") or {}).get("name")
+                  if missing or not name:
+                      bad.append((f, i + 1, missing or ["metadata.name"]))
+          for f, n, m in bad:
+              print(f"::error file={f},line={n}::missing {m}")
+          print(f"manifests checked: {len(files)} files")
+          sys.exit(1 if bad else 0)
+          PYEOF
       - name: size gate
         run: |
           set -euo pipefail
