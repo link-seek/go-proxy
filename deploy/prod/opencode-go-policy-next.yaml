@@ -3,6 +3,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  annotations:
+    secrets.infisical.com/auto-reload: "true"
   name: opencode-go-policy-next
   namespace: gateway
   labels:

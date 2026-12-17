@@ -5,3 +5,4 @@ resources:
   - opencode-go-policy-next.yaml
   - opendesign-go-policy-next.yaml
   - service.yaml
+  - infisical-go-proxy.yaml
