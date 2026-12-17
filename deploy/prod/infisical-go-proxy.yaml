@@ -1,0 +1,48 @@
+apiVersion: secrets.infisical.com/v1beta1
+kind: InfisicalConnection
+metadata:
+  name: infisical
+  namespace: gateway
+spec:
+  address: http://infisical.infisical.svc.cluster.local:8080
+---
+apiVersion: secrets.infisical.com/v1beta1
+kind: InfisicalAuth
+metadata:
+  name: reader-goproxy
+  namespace: gateway
+spec:
+  infisicalConnectionRef:
+    name: infisical
+    namespace: gateway
+  method: universal
+  universal:
+    clientIdRef:
+      name: gateway-ua
+      namespace: gateway
+      key: clientId
+    clientSecretRef:
+      name: gateway-ua
+      namespace: gateway
+      key: clientSecret
+---
+apiVersion: secrets.infisical.com/v1beta1
+kind: InfisicalStaticSecret
+metadata:
+  name: go-proxy-redact
+  namespace: gateway
+spec:
+  infisicalAuthRef:
+    name: reader-goproxy
+    namespace: gateway
+  syncOptions:
+    refreshInterval: 30s
+  sources:
+    - projectSlug: platform-go-proxy
+      environmentSlug: prod
+      secretPath: /
+  targets:
+    - name: go-proxy-redact
+      namespace: gateway
+      kind: Secret
+      creationPolicy: Orphan
