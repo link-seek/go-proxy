@@ -18,11 +18,11 @@ spec:
   method: universal
   universal:
     clientIdRef:
-      name: gateway-ua
+      name: go-proxy-own-ua
       namespace: gateway
       key: clientId
     clientSecretRef:
-      name: gateway-ua
+      name: go-proxy-own-ua
       namespace: gateway
       key: clientSecret
 ---
