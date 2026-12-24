@@ -15,16 +15,15 @@ spec:
   infisicalConnectionRef:
     name: infisical
     namespace: gateway
-  method: universal
-  universal:
-    clientIdRef:
-      name: go-proxy-own-ua
+  method: kubernetes
+  kubernetes:
+    identityIdRef:
+      name: infisical-identity-go-proxy
       namespace: gateway
-      key: clientId
-    clientSecretRef:
-      name: go-proxy-own-ua
+      key: identityId
+    serviceAccountRef:
+      name: infisical-reader-go-proxy
       namespace: gateway
-      key: clientSecret
 ---
 apiVersion: secrets.infisical.com/v1beta1
 kind: InfisicalStaticSecret
