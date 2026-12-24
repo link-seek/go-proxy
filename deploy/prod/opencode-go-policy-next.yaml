@@ -30,6 +30,12 @@ spec:
         - {key: node.link-seek/edge, operator: Equal, value: "true", effect: NoSchedule}
       affinity:
         nodeAffinity:
+          # Beam/OpenCode Go checks the request's country. Pin every replica to
+          # the Tokyo region so no request egresses from cn-north-9.
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: topology.kubernetes.io/region, operator: In, values: [ap-tokyo-1]}
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               preference:
