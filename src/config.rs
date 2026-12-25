@@ -13,6 +13,8 @@ pub struct Config {
     pub session_header: Option<String>,
     pub default_session: String,
     pub redact_key: Vec<u8>,
+    pub retry_max_wait: Duration,
+    pub retry_max_retries: u32,
 }
 
 impl Config {
@@ -43,6 +45,13 @@ impl Config {
                 .filter(|s| s.as_str() != "go-proxy-dev-key-do-not-use")
                 .expect("REDACT_KEY is required: set a non-empty, non-dev redact key (refusing to start with the built-in dev key)")
                 .into_bytes(),
+            retry_max_wait: Duration::from_secs(
+                env::var("RETRY_MAX_WAIT_SEC").ok().and_then(|v| v.parse().ok()).unwrap_or(60),
+            ),
+            retry_max_retries: env::var("RETRY_MAX_RETRIES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(20),
         }
     }
 }

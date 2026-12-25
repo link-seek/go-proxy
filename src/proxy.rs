@@ -1,4 +1,5 @@
 use crate::auth;
+use crate::redact::Vault;
 use crate::server::AppState;
 use crate::sse;
 use bytes::Bytes;
@@ -15,7 +16,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub type BoxBody = http_body_util::combinators::BoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
 #[derive(Clone)]
@@ -159,23 +160,68 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
         }
     }
 
-    let body_full = Full::new(Bytes::from(body_out));
-    let req = match Request::builder().method(method).uri(&upstream_url).body(body_full) {
-        Ok(mut r) => {
-            *r.headers_mut() = up_headers;
-            r
-        }
-        Err(_) => return Ok(err_json(StatusCode::BAD_REQUEST, "bad request")),
-    };
+    let upstream_body = Bytes::from(body_out);
+    let mut retries_done: u32 = 0;
+    let mut waited = Duration::ZERO;
 
-    let resp = match tokio::time::timeout(state.config.upstream_timeout, state.client.request(req)).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            println!("upstream error: {:?}", e);
-            tracing::warn!(error = %e, "upstream request failed");
-            return Ok(err_json(StatusCode::BAD_GATEWAY, "upstream unavailable"));
+    let resp = loop {
+        let body_full = Full::new(upstream_body.clone());
+        let req = match Request::builder().method(method.clone()).uri(&upstream_url).body(body_full) {
+            Ok(mut r) => {
+                *r.headers_mut() = up_headers.clone();
+                r
+            }
+            Err(_) => return Ok(err_json(StatusCode::BAD_REQUEST, "bad request")),
+        };
+
+        let resp = match tokio::time::timeout(state.config.upstream_timeout, state.client.request(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                println!("upstream error: {:?}", e);
+                tracing::warn!(error = %e, "upstream request failed");
+                return Ok(err_json(StatusCode::BAD_GATEWAY, "upstream unavailable"));
+            }
+            Err(_) => return Ok(err_json(StatusCode::GATEWAY_TIMEOUT, "upstream timeout")),
+        };
+
+        // 429（如 OpenDesign 订阅档位并发上限 tier_limit_exceeded）时，
+        // 在响应头发给客户端之前按 Retry-After / details.reset_after_sec
+        // 退避重试；流式请求同样适用（此时还没开始 SSE）。
+        if resp.status() != StatusCode::TOO_MANY_REQUESTS || retries_done >= state.config.retry_max_retries {
+            break resp;
         }
-        Err(_) => return Ok(err_json(StatusCode::GATEWAY_TIMEOUT, "upstream timeout")),
+
+        let headers_out = resp.headers().clone();
+        let body = match resp.into_body().collect().await {
+            Ok(c) => c.to_bytes(),
+            Err(_) => Bytes::new(),
+        };
+        let delay = retry_delay(&headers_out, &body, retries_done);
+        if waited.saturating_add(delay) > state.config.retry_max_wait {
+            tracing::warn!(
+                retries = retries_done,
+                waited_ms = waited.as_millis() as u64,
+                delay_ms = delay.as_millis() as u64,
+                "upstream 429 retry budget exhausted"
+            );
+            return Ok(buffered_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                headers_out,
+                body,
+                is_json,
+                is_text,
+                &vault,
+            ));
+        }
+        retries_done += 1;
+        waited += delay;
+        tracing::warn!(
+            attempt = retries_done,
+            delay_ms = delay.as_millis() as u64,
+            waited_ms = waited.as_millis() as u64,
+            "upstream 429, retrying"
+        );
+        tokio::time::sleep(delay).await;
     };
 
     let status = resp.status();
@@ -212,6 +258,17 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
         Err(_) => return Ok(err_json(StatusCode::BAD_GATEWAY, "upstream body failed")),
     };
 
+    Ok(buffered_response(status, headers_out, body, is_json, is_text, &vault))
+}
+
+fn buffered_response(
+    status: StatusCode,
+    headers_out: hyper::HeaderMap,
+    body: Bytes,
+    is_json: bool,
+    is_text: bool,
+    vault: &Vault,
+) -> Response<BoxBody> {
     let mut out_body = body.clone();
     if is_json {
         if let Ok(mut v) = serde_json::from_slice::<Value>(&body) {
@@ -231,7 +288,47 @@ pub async fn handle(req: Request<hyper::body::Incoming>, state: Arc<AppState>) -
     )));
     *r.status_mut() = status;
     copy_headers(&mut r, &headers_out);
-    Ok(r)
+    r
+}
+
+fn parse_retry_after(headers: &hyper::HeaderMap) -> Option<Duration> {
+    let raw = headers.get(hyper::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let secs: f64 = raw.parse().ok()?;
+    if secs.is_finite() && secs >= 0.0 {
+        Some(Duration::from_secs_f64(secs.min(3600.0)))
+    } else {
+        None
+    }
+}
+
+fn parse_reset_after_sec(body: &[u8]) -> Option<Duration> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let secs = v
+        .pointer("/error/details/reset_after_sec")
+        .or_else(|| v.pointer("/details/reset_after_sec"))
+        .and_then(|x| x.as_f64())?;
+    if secs.is_finite() && secs >= 0.0 {
+        Some(Duration::from_secs_f64(secs.min(3600.0)))
+    } else {
+        None
+    }
+}
+
+fn retry_delay(headers: &hyper::HeaderMap, body: &[u8], retry_index: u32) -> Duration {
+    let hinted = parse_retry_after(headers).or_else(|| parse_reset_after_sec(body));
+    let base_ms = match hinted {
+        Some(d) => (d.as_millis() as u64).max(50),
+        None => 500u64
+            .saturating_mul(1u64 << retry_index.min(5))
+            .min(10_000),
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0) as u64;
+    let jitter_pct = 90 + (nanos % 21); // 0.90x .. 1.10x
+    let ms = base_ms.saturating_mul(jitter_pct) / 100;
+    Duration::from_millis(ms.max(20))
 }
 
 fn copy_headers(r: &mut Response<BoxBody>, src: &hyper::HeaderMap) {
@@ -250,4 +347,44 @@ fn err_json(status: StatusCode, msg: &str) -> Response<BoxBody> {
     *r.status_mut() = status;
     r.headers_mut().insert(CONTENT_TYPE, "application/json".parse().unwrap());
     r
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn parses_retry_hints() {
+        let mut h = hyper::HeaderMap::new();
+        h.insert(hyper::header::RETRY_AFTER, "2".parse().unwrap());
+        assert_eq!(parse_retry_after(&h), Some(Duration::from_secs(2)));
+        let body = br#"{"error":{"code":"tier_limit_exceeded","details":{"limit":10,"limit_kind":"concurrency","reset_after_sec":3,"used":11}}}"#;
+        assert_eq!(parse_reset_after_sec(body), Some(Duration::from_secs(3)));
+        let d = retry_delay(&h, body, 0);
+        assert!(
+            d >= Duration::from_millis(1800) && d <= Duration::from_millis(2200),
+            "{:?}",
+            d
+        );
+    }
+
+    #[test]
+    fn falls_back_and_clamps_zero() {
+        let h = hyper::HeaderMap::new();
+        let d0 = retry_delay(&h, b"not json", 0);
+        assert!(
+            d0 >= Duration::from_millis(450) && d0 <= Duration::from_millis(550),
+            "{:?}",
+            d0
+        );
+        let mut hz = hyper::HeaderMap::new();
+        hz.insert(hyper::header::RETRY_AFTER, "0".parse().unwrap());
+        let dz = retry_delay(&hz, b"", 0);
+        assert!(
+            dz >= Duration::from_millis(45) && dz <= Duration::from_millis(55),
+            "{:?}",
+            dz
+        );
+    }
 }
