@@ -16,6 +16,8 @@ jobs:
         run: cargo test
       - name: release build
         run: cargo build --release
+      - name: docker build (no push)
+        run: docker build -t go-proxy:ci-test .
       - name: e2e (native binary)
         run: node tools/e2e-native.mjs
       - name: manifests decode (Flux-strict)
