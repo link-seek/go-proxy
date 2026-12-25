@@ -49,6 +49,8 @@ hex = HMAC-SHA256(REDACT_KEY, "gp-det-v1" ‖ 0 ‖ tag ‖ 0 ‖ session ‖ 0 
 | `GATEWAY_DEFAULT_SESSION` | 无 session 头时的默认 tweak，缺省 `gateway-default-v1` |
 | `RULES_FILE` | 规则文件路径，默认 `/app/rules.tsv`（可热更新） |
 | `MAX_BODY_BYTES` | 请求体上限，默认 20MB |
+| `RETRY_MAX_WAIT_SEC` | 上游 429 时单请求最多等待/重试的总时长，默认 60 秒；0 表示不等待 |
+| `RETRY_MAX_RETRIES` | 上游 429 时最多重试次数，默认 20；0 表示关闭重试 |
 
 ## 验收（CI，test workflow）
 

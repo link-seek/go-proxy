@@ -11,6 +11,7 @@ let lastBody = Buffer.alloc(0);
 let lastHeaders = {};
 const bodies = []; // every upstream body, in arrival order
 const upstreamHeaders = []; // upstream headers, same order as bodies
+const flaky429 = new Map();
 const upstream = http.createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -20,6 +21,26 @@ const upstream = http.createServer((req, res) => {
     lastHeaders = req.headers;
     bodies.push(body);
     upstreamHeaders.push(req.headers);
+    const retryKey = req.headers["x-mock-429-key"];
+    if (retryKey && req.headers["x-mock-429-times"]) {
+      const times = Number(req.headers["x-mock-429-times"]) || 0;
+      const used = flaky429.get(retryKey) || 0;
+      if (used < times) {
+        flaky429.set(retryKey, used + 1);
+        res.writeHead(429, { "content-type": "application/json", "retry-after": "0" });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: "tier_limit_exceeded",
+              details: { limit: 10, limit_kind: "concurrency", reset_after_sec: 0, used: 11 },
+              message: "[code=tier_limit_exceeded] Service is busy",
+              type: "tier_limit_exceeded",
+            },
+          }),
+        );
+        return;
+      }
+    }
     if (req.headers["x-mock-unknown"] === "1") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ echo: "§SKdeadbeefdeadbeef§" }));
@@ -56,6 +77,8 @@ async function main() {
       // this e2e stays green after the fix (assertions are key-agnostic).
       REDACT_KEY: "e2e-redact-key",
       MAX_BODY_BYTES: "20971520",
+      RETRY_MAX_WAIT_SEC: "5",
+      RETRY_MAX_RETRIES: "3",
     },
     stdio: ["ignore", "inherit", "inherit"],
   });
@@ -182,6 +205,39 @@ async function main() {
       upstreamHeaders[before]?.["x-opencode-session"] === "gateway-default-v1",
       String(upstreamHeaders[before]?.["x-opencode-session"]),
     );
+  }
+
+  // 8.5) 429 retry: transient tier_limit_exceeded retries until 200 and
+  //      still restores secrets; stream requests retry before SSE starts.
+  {
+    const before = bodies.length;
+    const body = JSON.stringify({ messages: [{ role: "user", content: `retry ${SECRET}` }] });
+    const r = await post(body, { "x-mock-429-key": "retry-ok", "x-mock-429-times": "2" });
+    const got = await r.text();
+    check("429 retry: recovers to 200", r.status === 200, `status=${r.status} body=${got.slice(0, 120)}`);
+    check("429 retry: body restored", got.includes(SECRET), got.slice(0, 120));
+    check("429 retry: 3 upstream attempts", bodies.length - before === 3, `attempts=${bodies.length - before}`);
+  }
+
+  {
+    const before = bodies.length;
+    const body = JSON.stringify({ messages: [{ role: "user", content: `retry sse ${SECRET}` }], stream: true });
+    const r = await post(body, { accept: "text/event-stream", "x-mock-429-key": "retry-sse", "x-mock-429-times": "1" });
+    const got = await r.text();
+    check("429 retry SSE: recovers to 200", r.status === 200, `status=${r.status} body=${got.slice(0, 120)}`);
+    check("429 retry SSE: stream restored", got.includes(SECRET), got.slice(0, 120));
+    check("429 retry SSE: 2 upstream attempts", bodies.length - before === 2, `attempts=${bodies.length - before}`);
+  }
+
+  // 8.6) Persistent 429 returns the upstream body after budget is exhausted.
+  {
+    const before = bodies.length;
+    const body = JSON.stringify({ messages: [{ role: "user", content: "retry exhausted" }] });
+    const r = await post(body, { "x-mock-429-key": "retry-exhausted", "x-mock-429-times": "99" });
+    const got = await r.text();
+    check("429 exhausted: returns 429", r.status === 429, `status=${r.status}`);
+    check("429 exhausted: body passed through", got.includes("tier_limit_exceeded"), got.slice(0, 160));
+    check("429 exhausted: respects max retries", bodies.length - before === 4, `attempts=${bodies.length - before}`);
   }
 
   await new Promise((resolve) => {
